@@ -102,7 +102,7 @@ static func _summary(parent: Control, width: float, compact: bool, stats: Dictio
 	var time := "%s / %s" % [_duration(stats.get("average_duration_ms", 0)), _duration(stats.get("max_duration_ms", 0))]
 	var metrics := [
 		["played", TranslationServer.translate("Matches played"), str(played)],
-		["best_score", TranslationServer.translate("High score"), str(stats.get("best_score", 0))],
+		["best_score", TranslationServer.translate("High score"), str(stats.get("best_score", 0)) + (" · v1 %d" % stats.legacy_best_score if stats.has("legacy_best_score") else "")],
 		["lines_crates", TranslationServer.translate("Rows / Crates"), "%s / %s" % [stats.get("total_lines", 0), stats.get("total_crates", 0)]],
 		["max_lines", TranslationServer.translate("Most rows"), str(stats.get("max_lines", 0))],
 		["best_combo", TranslationServer.translate("Best combo"), "x%d" % stats.get("best_combo", 0)],
@@ -142,6 +142,8 @@ static func _history_row(parent: Control, width: float, entry: Dictionary, index
 	if date.is_empty():
 		date = TranslationServer.translate("Date unavailable")
 	var score := str(entry.score)
+	if not old and not entry.has("score_rules"):
+		score += " · v1"
 	var reason := loss_description(str(entry.get("reason", "")))
 	var duration := _duration(entry.get("duration_ms", 0))
 	row.accessibility_name = TranslationServer.translate("%s, score %s, %s") % [date, score, TranslationServer.translate("Old record") if old else reason]

@@ -93,7 +93,7 @@ When the bottom row disappears, the crates and character above it fall together 
 
 The first milestone excludes breaking crates and retains jumping for movement. In the first version the character has one life. A crate falling onto the character ends the game. The other loss condition is warehouse overflow, when at least one stack reaches the full height of the field. Check for overflow once a crate is resting on the stack at the top boundary.
 
-Award points for lines cleared, with no time-based points. Consecutive clears are allowed and may be marked visually as a combo. A score multiplier has yet to be approved. Playtest points per line, claw speed and pauses. Use the prototype to tune fall and movement speeds, collision parameters and the feel of the controls. The game uses custom fixed-step AABB physics in GDScript.
+Award points for lines cleared, with no time-based points. Consecutive clears are allowed and may be marked visually as a combo. The dynamic shift playtest caps the chain multiplier at four. Playtest points per line, claw speed and pauses. Use the prototype to tune fall and movement speeds, collision parameters and the feel of the controls. The game uses custom fixed-step AABB physics in GDScript.
 
 ## Research notes on the original rules (draft)
 
@@ -210,3 +210,5 @@ After each discussion, update the relevant section and its status and briefly re
 - **November 15, 2026.** We agreed on two claws on rails, routes in opposite directions, a drop in the selected column and independent pauses off the edge. Speed and the range of pause lengths are constant for this version.
 
 - **November 19, 2026.** We agreed on two concept sheets and a workshop release with iron crates, a trap, expanded equipment and independent repairs for the two claws. Acceptance of this release requires a published Web build, verification of real controls in both orientations, a revision check of the public site and footage of the mechanics from the Web export. The APK continues to build as usual in GitHub Actions.
+
+- **December 13, 2026.** The local dynamic shift playtest adds a dash, varied deliveries, linked pickups, spring and tool crates, escalating chains and run-specific flywheels. See [current rules](prototype.md). Player review is pending.

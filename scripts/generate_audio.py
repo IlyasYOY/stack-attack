@@ -271,3 +271,12 @@ write('mechanic_repair', .40, workshop_cue([(0, 830, .18, 43), (.18, 934, .14, 3
 write('crane_fixed', .36, workshop_cue([(0, 460, .15, 18), (.10, 688, .16, 17), (.18, 911, .1, 21)]))
 write('mechanic_hit', .19, workshop_cue([(0, 310, .22, 42), (.035, 150, .12, 27)], .14))
 write('mechanic_land', .20, workshop_cue([(0, 138, .22, 34), (.013, 307, .13, 43)], .19))
+
+# A short pneumatic release and a descending air whistle.
+air = random.Random(802)
+write('dash', .21, lambda t: (air.uniform(-.14, .14) + .16 * math.sin(math.tau * (610*t - 1240*t*t)))
+      * math.sin(math.pi * t / .21)**2)
+
+write('tools', .28, lambda t: sum(.1 * math.sin(math.tau*f*t) for f in (780, 1160, 1560)) * math.exp(-14*t))
+write('bounce', .32, lambda t: .24 * math.sin(math.tau * (170*t + 910*t*t) + 2*math.sin(95*t)) * math.exp(-8*t))
+write('recharge', .38, lambda t: .14 * math.sin(math.tau * pitch(69 + int(t*16)*3) * t) * (1-t/.38))

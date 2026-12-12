@@ -5,14 +5,14 @@ These rules apply to this version. The [project plan](plan.md) records when deci
 ## How to play
 
 - Walk into a wooden crate to push it. Jump to get on top. You can also nudge a falling crate by touching it from the side.
-- When the bottom row is full, an amber outline appears and the row drops into the dark receiver at the bottom of the workshop. The character and remaining crates then settle smoothly together by one cell. If the next bottom row is full, it clears too. Chain clears have no score multiplier.
+- When the bottom row is full, an amber outline appears and the row drops into the dark receiver at the bottom of the workshop. The character and remaining crates then settle smoothly together by one cell. If the next bottom row is full, it clears too. The first row awards 100 points. Automatic follow-up clears award 200, 300, then 400 points per row until the chain ends. The receiver glows brighter and its note rises with each step.
 - You have one life. The game ends if the warehouse overflows, a wooden crate hits you without protection, an iron crate hits you, you touch an open trap without hunting boots, or a repair mechanic falls on you while your head is unprotected.
 - Unsupported crates fall. Pushing the bottom crate out of a stack can bring the top one down on your head. A helmet lets you break wooden crates on head contact.
 - You earn no points for time survived. Two claws travel toward each other on rails. Each carries one crate, opens over the selected column, then goes off the edge. After its own random pause, it reappears with a new crate at the start of its route.
 - **Claw overload.** At a random interval of 30–60 seconds of game time after the start or the end of the previous speedup, amber and blue sparks appear on the rails. After another 1.5 seconds, both claws double their speed for a random 8–12 seconds. Blue arcs and short trails show the speedup. Reflections on the gears and lamp and light in several windows brighten from the warning through the overload and fade with the sparks. When normal speed returns, the last sparks fade over half a second. Each claw’s offscreen wait also counts down twice as fast. On an open field the delivery rate roughly doubles.
 - All phases and the spark pattern use the game clock `StackSimulation.elapsed` with a fixed 1/120-second step. The watchmaker’s cap slows this clock by half. Clearing a row or pausing the game stops it. Each new match picks a fresh first interval.
 
-Use the left and right arrows to move, Space or the up arrow to jump, and Escape to pause or resume. On-screen buttons support simultaneous actions, including moving, holding the cap control and firing. The buttons sit below the field in both orientations. The field is always 10×11 cells. Rotating the screen changes the layout and releases any held touch buttons while preserving the match.
+Use the left and right arrows to move, Space or the up arrow to jump, X or the double arrow to dash, and Escape to pause or resume. On-screen buttons support simultaneous actions, including moving, holding the cap control and firing. The buttons sit below the field in both orientations. The field is always 10×11 cells. Rotating the screen changes the layout and releases any held touch buttons while preserving the match.
 
 The main menu shows the title Stack Attack and the entries “Играть” (Play), “Статистика” (Statistics) and “Настройки” (Settings). Standard buttons on the main menu, pause, statistics, settings and results screens share the workshop theme, with a translucent dark background, a thin border and touch targets at least 48 logical units tall. The vibration toggle and pause button use the same theme. During a game, the score and pause button stay visible. From pause you can resume, start over or go back to the main menu. After a loss, the results screen shows the final score and offers a retry or a return to the menu.
 
@@ -22,7 +22,7 @@ The “Смена окончена” (Shift Over) screen shows the final score,
 
 ## Equipment
 
-Each destroyed wooden crate gives a single outcome, including during a row clear. There is a 10% chance of an item (each of the 12 is equally likely), a 3% chance of a folded trap and an 87% chance of an empty crate. A new item springs out fully charged, falls and bounces briefly. It falls again if it loses support.
+Each destroyed ordinary or spring crate gives a single outcome, including during a row clear. There is a 10% chance of an item (each of the 12 is equally likely), a 3% chance of a folded trap and an 87% chance of an empty crate. A new item springs out fully charged, falls and bounces briefly. It falls again if it loses support.
 
 Near an item, a circular-arrows button appears with its name and remaining charges. Press it or E to pick up the nearest item. If the slot is occupied, your equipped item takes the found item’s place, keeping its remaining charges. You can walk away or press again to swap back.
 
@@ -42,7 +42,7 @@ A wooden crate breaks if it falls on dropped equipment or is pushed into it from
 - **Engineer’s goggles** occupy the head slot. Press F or the goggles button to dismantle the nearest trap within one cell of your feet, including a folded trap. The goggles have three charges. Without a target you keep the charge. The goggles offer no protection against hits or triggering a trap.
 - **Slingshot.** Each separate press of G or the slingshot button fires one of five pebbles from this hand-slot item. It targets a random visible repair mechanic first, including one riding a claw. Otherwise it targets a random visible working claw. Without a target you keep the pebble. The trajectory is visible from your hands to the selected target.
 
-The field keeps its size and centerline in the menu, during a game and on the results screen. On a phone the equipment strip sits below the field, with head, hand and feet slots from left to right and a small animated character on the right. On a wide screen the gear sits to the right of the field, aligned with the corresponding body parts. A round swap button appears beside the slot for a found item, showing its image and remaining charges. Head, hand and feet slots stay visible when paused. A new run starts with no gear on the field or in the slots. The menu runs a separate demo that picks up equipment normally.
+The field keeps its size and centerline in the menu, during a game and on the results screen. On a phone the equipment strip sits below the field, with head, hand and feet slots from left to right and a small animated character on the right. On a wide screen the gear sits to the right of the field, aligned with the corresponding body parts. A round swap button appears beside the slot for a found item, showing its image and remaining charges. Head, hand and feet slots stay visible when paused. A new run starts with empty slots and two linked trays. The menu runs a separate demo that picks up equipment normally.
 
 ## Traps, iron crates and repairs
 
@@ -53,6 +53,20 @@ The three starting crates are wooden. Each new load has a 10% chance of being ir
 A pebble hitting a claw stops it with its current load. A repair mechanic approaches from the edge, gripping the underside of the rail with hands and feet. The mechanic spends 2.5 seconds of game time repairing the claw with a wrench, then climbs on top and rides off. The claw resumes its previous route with the same load. Each rail is repaired independently. A mechanic knocked off falls straight down. If repairs were unfinished, a new mechanic comes from the edge and starts over. Hitting a passenger leaves a working claw running.
 
 A falling mechanic stops at the first collision. A wooden crate breaks with the normal chance of dropping loot. An iron crate stays intact. If the mechanic hits the character, a regular helmet spends a charge, a lamp helmet breaks, and without either protection the game ends and the cause is recorded in match history.
+
+## Dynamic shift
+
+Choose either tray with the normal pickup action. The other one retracts. Ignored starting trays close on the first clear. The first loads avoid the two center columns.
+
+Dash covers two cells in 0.16 seconds, stops on contact and recharges in 1.4 seconds of world time. A dash pushes a loose crate one cell. Strong Arms can move a pair or one iron crate for the usual cost. Active speed boots spend one charge to reach three cells. You get one air dash per landing, and a rocket jump renews the air allowance. The ordinary cooldown still applies. The watchmaker’s cap slows both travel and recovery.
+
+The first batch uses random columns. Every 6–10 releases, the claws switch between random, edge, center, stair and paired deliveries. The last four patterns influence 70% of targets and skip stacks over seven cells. Loads already in transit keep their destination. Every five releases, the normal rate rises by 0.2 up to 1.6 times the initial rate.
+
+The base mix is 78% wood, 10% iron, 7% spring and 5% tools. At least one of the first ten loads has a spring or tools. Landing from above on a spring launches the player about three cells and leaves a plain crate. A broken tool crate offers two distinct, fully charged items from all twelve. Taking either retracts its partner. A swap leaves the previous item and remaining charges on the field.
+
+The first new wooden load during an overload carries tools. Each row cleared during overload resets dash and restores one charge per equipped item, or one second for the cap, up to capacity.
+
+Linked trays wind the chosen slot’s flywheel. Each row winds every occupied slot up to level three. A head wheel intercepts a falling wooden crate every 16 seconds when threatened. A hand wheel can slide a loose upper crate into a nearby empty column every nine seconds. Levels two and three multiply these rates by 1.5 and 2. Each foot level adds 28% to dash recovery speed. Wheels keep spinning after gear runs out. Restarting resets every wheel.
 
 ## Playtest parameters
 
@@ -68,12 +82,12 @@ Edit the `game/prototype.tres` resource in the Inspector. `game/tuning.gd` defin
 | Claw speed | 3 cells/s in opposite directions |
 | Pause before returning | 0.35 to 1.10 s, independently for each pass |
 | Time claws stay open after a drop | 0.23 s |
-| Points per row | 100, no multipliers |
+| Points per row | 100 × chain length, capped at 400 |
 | Row highlight and removal / settling together | 0.22 / 0.25 s |
 | Impact animation after the game stops | 0.42 s |
 | Statistics | Local history of completed matches |
 
-Three wooden crates start on the floor. If the drop column is blocked at the top of the field, the claw continues to the nearest free column on its route. If there are no free columns ahead, it leaves the field with its load. Both claws can release crates in the same simulation step in different columns. A released crate starts falling from the height it was carried at, without an initial push.
+Three wooden crates start in one of six arrangements, with stacks up to two cells high. If the drop column is blocked at the top of the field, the claw continues to the nearest free column on its route. If there are no free columns ahead, it leaves the field with its load. Both claws can release crates in the same simulation step in different columns. A released crate starts falling from the height it was carried at, without an initial push.
 
 The game uses a custom AABB simulation with a 1/120-second step. An accumulator keeps the simulation independent of the rendering frame rate. During a clear, ordinary physics and claw movement pause so that settling together does not register a false hit on the character. Pausing or losing focus stops the game.
 
@@ -93,7 +107,7 @@ A game increments “Сыграно” (Played) once, when it ends in a loss. Re
 
 Duration is measured in simulation steps from the start to the loss, including row-clear animations. For a hit, the record is created at the instant of collision. Pauses and the subsequent squashing animation are excluded from match duration. Cleared crates count those actually removed in bottom-row clears. Crates broken by worn or dropped equipment are counted separately. Best combo is the greatest number of consecutive rows cleared in one chain. History lists matches by completion time, newest first. Each card shows the local end date and time, duration, score, rows, crates, combo and cause of defeat. Tap to expand the details. Long histories are paginated.
 
-`user://stack-attack-profile-v1.json` stores the three existing settings and the full history of new matches. Loading an old profile retains known dates and scores and includes its previous best score in the overall maximum. History marks old records. Unknown times, durations, clears and causes stay blank and are excluded from match aggregates. The number of broken crates is unknown for matches recorded before v3. The expanded set of loss causes can still read earlier history with “Придавило ящиком” (Crushed by a Crate) and “Склад переполнен” (Warehouse Full). The next save writes v3 to a temporary file and renames it. The loader checks for corrupt data.
+`user://stack-attack-profile-v1.json` stores settings and match history. Version 4 tags new matches with `score_rules = 2`. Earlier scores remain visible. Once a match under the new rules exists, the current record and previous best are tracked separately. History marks old records. Unknown times, durations, clears and causes stay blank and are excluded from match aggregates. The number of broken crates is unknown for matches recorded before v3. The expanded set of loss causes can still read earlier history with “Придавило ящиком” (Crushed by a Crate) and “Склад переполнен” (Warehouse Full). The next save writes v4 to a temporary file and renames it. The loader checks for corrupt data.
 
 On Web the profile is kept in IndexedDB for the game’s address and port. Browsers, addresses and Android installations have separate data. Private browsing, blocked storage or clearing site data can remove a save. The browser test waits for the write before reloading.
 
@@ -106,6 +120,8 @@ source /workspace/stack-attack-local/debug-signing/debug-signing.env
 bash scripts/export.sh all
 python3 scripts/check_web.py
 ```
+
+`uv run --locked --group web python scripts/check_web.py --dynamic-only` checks the opening choice, dash, simultaneous touches, spring, tools, overload and flywheels, and records short Web clips.
 
 The headless suite checks movement, jumping, pushing and falling, loss of support, clears and chains, cap hold time, trap and iron interactions, shots, independent repairs and mechanic impacts, local data and screens. Eight reproducible games also check bounds and ensure crates never overlap. The suite compares 30 and 144 FPS and tests a long frame. An independent review led to eight targeted scenarios for diagonal and side contact. They cover movement in both directions, starting in contact or with a small vertical gap, and pushes already in progress at different speeds. At each of the 120 steps in each scenario, the test checks every pair of crates for overlap using their full rectangles, without the previous inset. The original case was reproduced in Godot before the fix. Each step rechecks the horizontal limit at the current height. A side impact stops the push command, and even a narrow area of actual contact provides vertical support. Crates can still fall clear of an obstacle and be pushed in midair.
 

@@ -1,7 +1,7 @@
 class_name StackProfile
 extends RefCounted
 const SAVE_PATH := "user://stack-attack-profile-v1.json"
-const SAVE_VERSION := 3
+const SAVE_VERSION := 4
 const LANGUAGES := ["system", "en", "ru", "es"]
 const MATCH_METRICS := ["duration_ms", "score", "lines", "crates", "best_combo"]
 const MAX_EXACT_JSON_INTEGER := 9007199254740991
@@ -56,6 +56,8 @@ func _validated_match(entry: Variant) -> Dictionary:
 	if not _valid_timestamp(ended_at) or reason not in StackSimulation.LOSS_REASONS:
 		return {}
 	var result := {"ended_at": ended_at, "reason": reason}
+	if entry.get("score_rules") == StackSimulation.SCORE_RULES:
+		result.score_rules = StackSimulation.SCORE_RULES
 	for key in MATCH_METRICS:
 		var value: Variant = entry.get(key)
 		if not _valid_count(value):
@@ -145,10 +147,14 @@ func statistics() -> Dictionary:
 		"total_lines": 0, "total_crates": 0, "max_lines": 0, "best_combo": 0,
 		"crushed": 0, "overflow": 0, "average_duration_ms": 0, "max_duration_ms": 0}
 	var total_duration_ms := 0.0
+	var current_best := -1
 	for record in records:
 		result.best_score = maxi(result.best_score, record.score)
 	for entry in matches:
-		result.best_score = maxi(result.best_score, entry.score)
+		if entry.has("score_rules"):
+			current_best = maxi(current_best, entry.score)
+		else:
+			result.best_score = maxi(result.best_score, entry.score)
 		result.total_lines += entry.lines
 		result.total_crates += entry.crates
 		if entry.has("broken_crates"):
@@ -158,6 +164,10 @@ func statistics() -> Dictionary:
 		result[entry.reason] = int(result.get(entry.reason, 0)) + 1
 		result.max_duration_ms = maxi(result.max_duration_ms, entry.duration_ms)
 		total_duration_ms += entry.duration_ms
+	if current_best >= 0:
+		if not records.is_empty() or matches.any(func(m: Dictionary) -> bool: return not m.has("score_rules")):
+			result.legacy_best_score = result.best_score
+		result.best_score = current_best
 	if not matches.is_empty():
 		result.average_duration_ms = roundi(total_duration_ms / matches.size())
 	return result

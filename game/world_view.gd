@@ -40,6 +40,7 @@ const HERO_FRAME_PIXELS := Vector2(32, 48)
 const HERO_FRAME_COLUMNS := {"idle": 0, "walk": 1, "jump": 2, "push": 3, "grab": 4}
 const GROUND_ATLAS := preload("res://art/ground_equipment.png")
 const GROUND_KINDS := ["boots", "helmet", "gloves", "mallet", "strong_arms", "speed_boots", "lamp_helmet", "spring_boots"]
+const DASH_HERO := preload("res://art/hero_dash.png")
 const HERO_BOOTS_ATLAS: Texture2D = preload("res://art/hero_rocket_boots.png")
 const HERO_HELMET_ATLAS: Texture2D = preload("res://art/hero_helmet.png")
 const HERO_GLOVES_ATLAS: Texture2D = preload("res://art/hero_work_gloves.png")
@@ -145,23 +146,33 @@ func _layout() -> void:
 	var item_buttons := not OS.has_feature("web") or DisplayServer.is_touchscreen_available()
 	var has_hand := item_buttons and not hand_action.is_empty()
 	var has_head := item_buttons and not head_action.is_empty()
-	var slots := 6 if has_hand and has_head and model.speed_boots_charges > 0 else 5
-	var button_width := clampf(floorf((size.x - 24.0 - (slots - 1) * 7.0) / slots), 48, 70)
+	var has_speed := item_buttons and model.speed_boots_charges > 0
+	var slots := maxi(5, 4 + int(has_hand) + int(has_head) + int(has_speed))
+	# Keep the stage at the same scale with every loadout, even on a square display.
+	var two_rows := slots * 50 + 10 > size.x
+	if two_rows:
+		slots = 4
+	var tight := slots * 55 + 17 > size.x
+	var margin := 6.0 if tight else 12.0
+	var gap := 2.0 if tight else 7.0
+	var button_width := clampf(floorf((size.x - 2*margin - (slots - 1) * gap) / slots), 48, 70)
 	var button_size := Vector2(button_width, 52 if landscape else 60)
-	var margin := 12.0
-	var bottom := size.y - margin - button_size.y
+	var bottom := size.y - 12.0 - button_size.y
+	var upper := bottom - button_size.y - 6 if two_rows else bottom
 	var jump_x := size.x - margin - button_width
-	var stride := button_width + 7.0
+	var stride := button_width + gap
 	controls = {"left": Rect2(Vector2(margin, bottom), button_size),
 		"right": Rect2(Vector2(margin + stride, bottom), button_size),
-		"jump": Rect2(Vector2(jump_x, bottom), button_size)}
+		"jump": Rect2(Vector2(jump_x, bottom), button_size),
+		"dash": Rect2(Vector2(jump_x - stride, bottom), button_size)}
 	if has_hand:
-		controls[hand_action] = Rect2(Vector2(jump_x - stride, bottom), button_size)
-	if item_buttons and model.speed_boots_charges > 0:
-		var speed_x := jump_x - (2 if has_hand else 1) * stride
-		controls["speed"] = Rect2(Vector2(speed_x, bottom), button_size)
+		controls[hand_action] = Rect2(Vector2(jump_x if two_rows else jump_x - 2 * stride, upper), button_size)
+	if has_speed:
+		var speed_x := jump_x - (int(has_hand) + (0 if two_rows else 2)) * stride
+		controls["speed"] = Rect2(Vector2(speed_x, upper), button_size)
 	if has_head:
-		controls[head_action] = Rect2(Vector2(margin + 2 * stride, bottom), button_size)
+		controls[head_action] = Rect2(Vector2(margin if two_rows else margin + 2 * stride, upper), button_size)
+	bottom = upper
 
 	var frame := WAREHOUSE_FRAME + 3
 	# Keep one centered stage for the demo, match and result. On short, wide
@@ -402,6 +413,14 @@ func _draw() -> void:
 	if model == null: return
 	_draw_warehouse()
 	_draw_equipment_body()
+	if active and model.ticks - model.recharge_tick < 56:
+		var pulse := Color(RAIL_BLUE, 1.0 - (model.ticks-model.recharge_tick)/56.0)
+		for slot in model.SLOTS.values():
+			var kind := model.equipped_in_slot(slot[0])
+			if not kind.is_empty():
+				var badge := Vector2(BADGE_WIDTH, BADGE_HEIGHT)
+				var area := Rect2(badge_position(kind, badge), badge)
+				draw_rect(area.grow(2), pulse, false, 2)
 	if active:
 		_draw_controls()
 	if caption_life > 0.0 and active and model.state != "over":
@@ -494,6 +513,7 @@ func _draw_scenery() -> void:
 	draw_rect(Rect2(28,bench-12,5,8),Color("715347"),false,2)
 
 func hero_frame() -> String:
+	if model.dash_remaining > 0: return "push"
 	if model.grabbed_crate_id >= 0 or model.is_pulling(): return "grab"
 	if not model.grounded: return "jump"
 	if model.is_strong_pushing(): return "push"
@@ -605,11 +625,52 @@ func _draw_crate(bounds: Rect2, variant: int, material: String, tint: Color = Co
 	else:
 		draw_texture_rect_region(CRATE_TEXTURE, bounds, _crate_source(variant), tint)
 
-func _draw_crane_crate(position: Vector2, span: Rect2, variant: int, material: String) -> void:
+func _draw_tool(kind: String, bounds: Rect2, tint := Color.WHITE) -> void:
+	if WORKSHOP_ICONS.has(kind):
+		draw_texture_rect(WORKSHOP_ICONS[kind], bounds, false, tint)
+	else:
+		draw_texture_rect_region(GROUND_ATLAS, bounds, ground_icon_region(kind), tint)
+
+
+func _draw_cargo_detail(at: Vector2, crate: Dictionary) -> void:
+	if crate.material == "metal":
+		return
+	var special := str(crate.get("special", ""))
+	var age := model.ticks - int(crate.get("sprung", -100))
+	if special == "tools":
+		# Two brass-edged display windows and the same hinged catch as the trays.
+		draw_rect(Rect2(at + Vector2(0,4), Vector2(24,16)), Color("e6aa4c"))
+		draw_rect(Rect2(at + Vector2(1,5), Vector2(22,14)), INK)
+		draw_rect(Rect2(at + Vector2(11,5), Vector2(2,14)), Color("865430"))
+		for i in range(2):
+			_draw_tool(crate.tools[i], Rect2(at + Vector2(i*12,6), Vector2(12,12)))
+		draw_rect(Rect2(at + Vector2(9,18), Vector2(6,4)), INK)
+		draw_rect(Rect2(at + Vector2(10,19), Vector2(4,2)), CREAM if sin(model.elapsed*7)>0 else GOLD)
+	elif special == "spring" or age < 22:
+		var compression := roundf(1 + sin(model.elapsed * 5))
+		if age < 22:
+			compression = 7.0 - 12.0 * sin(minf(1, age/14.0) * PI) if age < 14 else 7 + (age-14)*0.65
+		var top := at + Vector2(0, compression)
+		draw_rect(Rect2(at, Vector2(24,14)), INK)
+		for i in range(5):
+			var y := lerpf(top.y + 3, at.y + 13, i / 5.0)
+			var end_y := lerpf(top.y + 3, at.y + 13, (i+1) / 5.0)
+			var side := 5 if i%2 == 0 else 19
+			draw_line(Vector2(at.x + side,y), Vector2(at.x + 24-side,end_y), RAIL_BLUE if i%2 else CREAM, 2)
+		draw_rect(Rect2(top + Vector2(-1,0), Vector2(26,3)), Color("337c82"))
+		draw_rect(Rect2(top, Vector2(24,1)), Color("b8f5de"))
+		for x in [2, 10, 18]:
+			draw_rect(Rect2(top + Vector2(x,1), Vector2(4,2)), GOLD)
+
+
+func _draw_crane_crate(position: Vector2, span: Rect2, crane: Dictionary) -> void:
+	var variant := int(crane.variant)
+	var material := str(crane.material)
 	var bounds := Rect2(position, Vector2.ONE * PIXELS_PER_CELL)
 	var visible := bounds.intersection(span)
 	if visible == bounds:
 		_draw_crate(bounds, variant, material)
+		_draw_cargo_detail(position, crane)
 	elif visible.has_area():
 		var source := Rect2(Vector2.ZERO, Vector2.ONE * PIXELS_PER_CELL)
 		var texture := METAL_TEXTURE
@@ -647,7 +708,7 @@ func _draw_crane(span: Rect2, crane: Dictionary, index: int) -> void:
 		_draw_crane_rect(Rect2(center.x + side, center.y - 1.0, 2.0, 2.0), span, metal)
 
 	if bool(crane.loaded):
-		_draw_crane_crate(cargo, span, int(crane.variant), str(crane.material))
+		_draw_crane_crate(cargo, span, crane)
 	var spread := StackCraneRepair.jaw_spread(float(crane.open_time), model.tuning.crane_open_time)
 	_draw_crane_rect(Rect2(center.x - 6.0, jaw_y - 2.0, 12.0, 5.0), span, INK)
 	_draw_crane_rect(Rect2(center.x - 5.0, jaw_y - 2.0, 10.0, 3.0), span, body)
@@ -793,9 +854,11 @@ func _draw_clearing_row(width: float, floor_y: float, phase: String) -> void:
 		var left := roundf(lerpf(width * 0.5, x, width_scale))
 		var right := roundf(lerpf(width * 0.5, x + PIXELS_PER_CELL, width_scale))
 		_draw_crate(Rect2(left, floor_y - height, right - left, height), int(crate.variant), str(crate.material), tint)
+		if depth < 0.1:
+			_draw_cargo_detail(Vector2(left, floor_y-height), crate)
 	_draw_receiving_lip(row, openness)
 	if glow > 0.0:
-		draw_rect(row.grow(1.0), Color(EFFECT_AMBER, glow * 0.28), false, 3.0)
+		draw_rect(row.grow(1.0), Color(EFFECT_AMBER, glow * minf(0.75, 0.14 + model.chain * 0.14)), false, 2.0 + mini(4, model.chain))
 		draw_rect(row.grow(-0.5), Color(EFFECT_AMBER, glow), false, 1.0)
 
 func _draw_receiving_slot(row: Rect2, openness: float) -> void:
@@ -843,7 +906,10 @@ func _draw_hero(bounds: Rect2, frame: String) -> void:
 	var helmet := model.helmet_charges > 0
 	var gloves := model.gloves_charges > 0
 	var atlas := _hero_atlas(boots, helmet, gloves)
-	if atlas != null:
+	if model.dash_remaining > 0 and frame == "push":
+		var row := int(boots) + 2 * int(helmet) + 4 * int(gloves)
+		draw_texture_rect_region(DASH_HERO, bounds, Rect2(0, row*48, 32, 48))
+	elif atlas != null:
 		draw_texture_rect_region(atlas, bounds, _hero_region(frame, boots, helmet, gloves))
 	else:
 		draw_texture_rect(HERO_TEXTURES[frame], bounds, false)
@@ -1236,6 +1302,117 @@ func _draw_crush_star(center: Vector2, opacity: float) -> void:
 	draw_colored_polygon(shape, Color(EFFECT_AMBER, opacity))
 	draw_rect(Rect2(center, Vector2.ONE), Color(Color("fff0be"), opacity))
 
+func _draw_choices() -> void:
+	var anchors := {}
+	for item in model.ground_items:
+		if not item.has("choice"):
+			continue
+		var at := _crate_origin(item.x, item.y)
+		var pulse := 0.5 + 0.5 * sin(model.elapsed*5)
+		draw_circle(at - Vector2(0,9), 13 + pulse, Color(GOLD,0.10))
+		draw_circle(at - Vector2(0,9), 10, Color(GOLD,0.15))
+		draw_rect(Rect2(at - Vector2(8,18 + 4*pulse), Vector2(2,2)), CREAM)
+		draw_rect(Rect2(at + Vector2(6,-22 + 3*pulse), Vector2(2,2)), GOLD)
+		if anchors.has(item.choice):
+			var origin: Vector2 = anchors[item.choice]
+			var length := origin.distance_to(at)
+			if length > 4:
+				draw_dashed_line(origin - Vector2(0,2), at - Vector2(0,2), Color(GOLD,0.8), 1, 3)
+		anchors[item.choice] = at
+		draw_rect(Rect2(at - Vector2(12,4), Vector2(24,5)), INK)
+		draw_rect(Rect2(at - Vector2(11,4), Vector2(22,2)), GOLD)
+		draw_rect(Rect2(at - Vector2(3,3), Vector2(6,3)), Color("92603d"))
+		draw_rect(Rect2(at - Vector2(2,3), Vector2(4,1)), CREAM)
+	for item in model.rewards.retracting:
+		var u := (model.ticks - int(item.tick)) / 24.0
+		var at := _crate_origin(item.x, item.y)
+		var extent := Vector2(20, 17) * (1.0 - u)
+		_draw_tool(item.kind, Rect2(at - Vector2(extent.x*0.5, extent.y), extent), Color(Color.WHITE, 1.0-u))
+		draw_rect(Rect2(at - Vector2(extent.x*0.5,2), Vector2(extent.x,2)), GOLD)
+
+
+const FLYWHEEL_COLORS := {"head": Color("85e5ff"), "hands": Color("ffb448"), "feet": Color("90f5b2")}
+
+
+func _flywheel_at(bounds: Rect2, slot: String) -> Vector2:
+	var turn := model.elapsed * 3.0
+	var offset := Vector2(sin(turn)*5, -17 + sin(turn*2)*2)
+	if slot == "hands":
+		offset = Vector2(-model.facing * 14, sin(turn)*4)
+	elif slot == "feet":
+		offset = Vector2(-model.facing * 9, 8 + sin(turn)*2)
+	var at := (bounds.get_center() + offset).round()
+	return at.clamp(Vector2(5,-16), Vector2(model.tuning.columns*PIXELS_PER_CELL-5, model.tuning.rows*PIXELS_PER_CELL-5))
+
+
+func _draw_clockwork(bounds: Rect2) -> void:
+	var works := model.clockwork
+	for slot: String in FLYWHEEL_COLORS:
+		var rank := int(works.level[slot])
+		if rank == 0:
+			continue
+		var active_gear := (works.guard_wait <= 0 if slot == "head" else
+			works.loader_wait <= 0 if slot == "hands" else model.dash_ready())
+		var at := _flywheel_at(bounds, slot)
+		var paint: Color = FLYWHEEL_COLORS[slot]
+		var tint := paint if active_gear else paint.darkened(0.55)
+		draw_circle(at, 5, Color(tint,0.2))
+		draw_circle(at, 4, INK)
+		for tooth in range(6):
+			var angle := tooth * PI/3 + model.elapsed * (2+rank)
+			var pos := at + (Vector2.from_angle(angle)*3.5).round()
+			draw_rect(Rect2(pos-Vector2.ONE,Vector2(2,2)), tint)
+		draw_circle(at, 2.7, tint)
+		draw_circle(at, 1.4, CREAM if active_gear else INK)
+		for i in range(rank):
+			draw_rect(Rect2(at + Vector2((i-(rank-1)*0.5)*3-1,4), Vector2(2,1)), paint)
+	for flash in works.flashes:
+		var u := clampf((model.ticks-int(flash.tick))/33.0,0,1)
+		var at: Vector2 = flash.at * PIXELS_PER_CELL
+		var tint := Color(FLYWHEEL_COLORS[flash.slot], 1-u)
+		draw_line(_flywheel_at(bounds, flash.slot), at, tint, 2.0)
+		draw_arc(at, 5+14*u, 0, TAU, 16, tint, 1.5)
+		for i in range(8):
+			var p := at + Vector2.from_angle(i * PI/4) * (4+17*u)
+			draw_rect(Rect2(p.round(),Vector2(2,2)), tint)
+
+
+func _draw_recharge(bounds: Rect2, floor_y: float) -> void:
+	var age := model.ticks - model.recharge_tick
+	if age >= 56:
+		return
+	var end := bounds.get_center()
+	var from := Vector2(end.x, floor_y)
+	var color := Color(RAIL_BLUE, 1.0-age/56.0)
+	var points := PackedVector2Array([from])
+	for i in range(1, 9):
+		var pos := from.lerp(end, minf(1, age/18.0)*i/8)
+		pos.x += roundf(3.0*sin(i*7.0+age*0.5))
+		points.append(pos)
+	draw_polyline(points, color, 2)
+	draw_arc(end, 11 + age/5.0, 0, TAU, 20, color, 1.5)
+
+
+func _draw_dash(bounds: Rect2) -> void:
+	if model.dash_dust_time > 0:
+		var u := 1.0 - model.dash_dust_time / 0.18
+		for i in range(6):
+			var offset := Vector2((i - 2.5) * (1.0 + 2.6*u), -2 - (3 + i%3*3) * u)
+			draw_rect(Rect2((model.dash_stop * PIXELS_PER_CELL + offset).round(), Vector2(3,2)),
+				Color(EFFECT_DUST, 1.0-u))
+	if model.dash_remaining <= 0:
+		return
+	var back := Vector2(-model.facing, 0)
+	var neck := bounds.get_center() + back * 3
+	for i in range(3):
+		draw_line(neck + back * 4 + Vector2(0, i*5-3), neck + back * (28-i*6) + Vector2(0, i*5-3),
+			Color("93e3df", 0.6-i*0.14), 2)
+	for i in range(18):
+		var at := neck + back * i + Vector2(0, roundf(1.6*sin(i*0.4+model.elapsed*42)))
+		draw_rect(Rect2(at, Vector2(1,3)), Color("b84932"))
+		draw_rect(Rect2(at, Vector2.ONE), Color("ffac51"))
+
+
 func _draw_field_objects() -> void:
 	var width := model.tuning.columns * PIXELS_PER_CELL
 	var floor_y := model.tuning.rows * PIXELS_PER_CELL
@@ -1257,6 +1434,8 @@ func _draw_field_objects() -> void:
 			continue
 		var position := _crate_origin(float(crate.x), float(crate.y))
 		_draw_crate(Rect2(position, Vector2.ONE * PIXELS_PER_CELL), int(crate.variant), str(crate.material))
+		_draw_cargo_detail(position, crate)
+	_draw_choices()
 	for item in model.ground_items:
 		var at := _crate_origin(float(item.x), float(item.y))
 		var bounds := Rect2(at - Vector2(10, 16), Vector2(20, 16))
@@ -1279,6 +1458,12 @@ func _draw_field_objects() -> void:
 		bounds.size.y -= compression
 		_draw_lamp_guides(width, floor_y)
 		_draw_speed_trail(bounds, width)
+		if model.dash_remaining > 0:
+			bounds.position += Vector2(-2, 5)
+			bounds.size += Vector2(4, -5)
+		_draw_dash(bounds)
+		_draw_recharge(bounds, floor_y)
+		_draw_clockwork(bounds)
 		_draw_spring_steam(width, floor_y)
 		_draw_boots_exhaust(bounds, floor_y)
 		_draw_mallet_hero(bounds, hero_frame(), Transform2D(0, Vector2.ONE * cell / PIXELS_PER_CELL, 0, field.position))
@@ -1381,7 +1566,19 @@ func _draw_controls() -> void:
 		draw_colored_polygon(PackedVector2Array([a+Vector2(5,0),Vector2(b.x-5,a.y),Vector2(b.x,a.y+5),b-Vector2(0,5),b-Vector2(5,0),Vector2(a.x+5,b.y),Vector2(a.x,b.y-5),a+Vector2(0,5)]), fill)
 		draw_line(p+Vector2(7,3),p+Vector2(s.x-7,3), EFFECT_AMBER if grabbing else Color("b3c6b5"),1)
 		for at in [p+Vector2(6,6),p+Vector2(s.x-7,6),p+Vector2(6,s.y-7),p+s-Vector2(7,7)]: _bolt(at)
-		if action == "grab":
+		if action == "dash":
+			var ready := model.dash_ready()
+			if not ready:
+				var level := 1.0 - clampf(model.dash_cooldown / model.tuning.dash_recovery, 0, 1)
+				draw_rect(Rect2(a.x + 4, b.y - 4 - (inside.size.y - 8) * level,
+					inside.size.x - 8, (inside.size.y - 8) * level), Color("28606b"))
+			for dx: float in [-6.0, 6.0]:
+				var c := rect.get_center() + Vector2(dx, -3 if keyboard_hints else 0)
+				draw_polyline(PackedVector2Array([c + Vector2(-5,-9), c + Vector2(4,0),
+					c + Vector2(-5,9)]), GOLD if ready else Color("829695"), 4)
+			if keyboard_hints:
+				draw_string(FONT, Vector2(p.x, b.y-4), "X", HORIZONTAL_ALIGNMENT_CENTER, s.x, 11, CREAM)
+		elif action == "grab":
 			var source := Rect2(Vector2(GRAB_ICON_SIZE.x if grabbing else 0.0, 0), GRAB_ICON_SIZE)
 			var icon_at := rect.get_center() - GRAB_ICON_SIZE * 0.5
 			if grabbing:

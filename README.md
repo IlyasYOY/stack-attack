@@ -6,9 +6,9 @@ An original 2D arcade game built with **Godot 4.7.2 + GDScript** for Android and
 
 ![Stack Attack’s English main menu beside a match in progress. The mechanic jumps between crate stacks with a headlamp, mallet and rocket boots equipped.](.github/images/menu-and-gameplay.webp)
 
-Use the left and right arrow keys to move and Space or the up arrow to jump. Press E or tap the circular arrows to pick up or swap an item. F activates the head slot and G activates the hand slot. With either the keyboard or on-screen buttons, you can move, hold down the watchmaker’s cap control and fire the slingshot at the same time.
+Use the left and right arrow keys to move and Space or the up arrow to jump, and X to dash. Press E or tap the circular arrows to pick up or swap an item. F activates the head slot and G activates the hand slot. With either the keyboard or on-screen buttons, you can move, hold down the watchmaker’s cap control and fire the slingshot at the same time.
 
-Each destroyed wooden crate has a 10% chance of dropping an item (any of the 12 items is equally likely) and a 3% chance of dropping a trap. Otherwise the crate is empty. Iron crates make up 10% of new loads. You can move them with Strong Arms, and they drop into the receiver when the bottom row is full. See the [game rules](docs/prototype.md) for equipment and collisions.
+Choose one of two items on the floor at the start of a shift. Spring crates launch you on landing. Tool crates open into another pair of items. Flywheels improve during the shift and reset on defeat. Each destroyed regular or spring crate has a 10% chance of dropping an item (any of the 12 items is equally likely) and a 3% chance of dropping a trap. Otherwise the crate is empty. Iron crates make up 10% of new loads. You can move them with Strong Arms, and they drop into the receiver when the bottom row is full. See the [game rules](docs/prototype.md) for equipment and collisions.
 
 [Publishing signed Android and Web releases](docs/releases.md)
 

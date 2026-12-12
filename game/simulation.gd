@@ -8,7 +8,6 @@ const CRATE_RELEASE_Y := -0.95
 const CRATE_VARIANT_COUNT := 10
 const DROP_CHANCE := 0.10
 const TRAP_CHANCE := 0.03
-const METAL_CHANCE := 0.10
 const WATCH_CAP_SECONDS := 5.0
 const TRAP_WARNING_SECONDS := 0.8
 const TRAP_HOLD_SECONDS := 0.5
@@ -49,7 +48,9 @@ var player := Vector2.ZERO
 var player_velocity := Vector2.ZERO
 var grounded := false
 var facing := 1
+const SCORE_RULES := 2
 var score := 0
+var recharge_tick := -1000
 var lines := 0
 var cleared_crates := 0
 var broken_crates := 0
@@ -77,6 +78,9 @@ var repair := StackCraneRepair.new()
 var _caught_trap: Dictionary = {}
 var _goggles_pending := false
 var _shot_pending := false
+var clockwork := StackClockwork.new()
+var deliveries: StackDeliveries
+var rewards: StackRewards
 var _material_rng := RandomNumberGenerator.new()
 var _loot_rng := RandomNumberGenerator.new()
 var _next_item_id := 0
@@ -99,6 +103,15 @@ var grabbed_crate_id := -1
 var _rng := RandomNumberGenerator.new()
 var _next_id := 0
 var _next_crate_variant := 0
+var dash_remaining := 0.0
+var dash_cooldown := 0.0
+var air_dash_used := false
+var dash_dust_time := 0.0
+var dash_stop := Vector2.ZERO
+var _dash_requested := false
+var _dash_axis := 0.0
+var _dash_boost := false
+var _dash_speed := 0.0
 var _jump_buffer := 0.0
 var _coyote := 0.0
 var _air_jump_requested := false
@@ -148,6 +161,11 @@ func reset(seed_value: int) -> void:
 	grounded = true
 	facing = 1
 	score = 0
+	recharge_tick = -1000
+	dash_remaining = 0.0
+	dash_cooldown = 0.0
+	dash_dust_time = 0.0
+	air_dash_used = false
 	lines = 0
 	cleared_crates = 0
 	broken_crates = 0
@@ -164,6 +182,9 @@ func reset(seed_value: int) -> void:
 	_next_trap_id = 0
 	_loot_rng.seed = seed_value
 	_material_rng.seed = seed_value
+	clockwork = StackClockwork.new()
+	deliveries = StackDeliveries.new(tuning, seed_value)
+	rewards = StackRewards.new(seed_value)
 	repair.reset(seed_value)
 	overload.reset(seed_value)
 	traps.clear()
@@ -198,10 +219,14 @@ func reset(seed_value: int) -> void:
 	cranes_enabled = true
 	cranes.assign([{"direction": 1}, {"direction": -1}])
 	for crane in cranes:
-		_enter_crane(crane)
-	for column in [0, 1, 8]:
+		_enter_crane(crane, true)
+	var used := {}
+	for column in deliveries.start:
 		if column < tuning.columns:
-			add_crate(float(column), float(tuning.rows - 1))
+			add_crate(float(column), float(tuning.rows - 2 if used.has(column) else tuning.rows - 1))
+			used[column] = true
+	if tuning.columns == 10:
+		rewards.present(self, rewards.pair(StackRewards.START), Vector2(5, tuning.rows), true)
 
 
 func _take_crate_variant() -> int:
@@ -222,13 +247,18 @@ func add_crate(x: float, y: float, velocity: float = 0.0, variant: int = -1,
 	return crate
 
 
+func delivery_rate() -> float:
+	var stages := floori(float(deliveries.count) / tuning.deliveries_per_step)
+	return minf(tuning.max_delivery_rate, 1.0 + stages * tuning.batch_speed_step) * overload.rate()
+
+
 func time_to_crane_release(crane: Dictionary) -> float:
 	var index := cranes.find(crane)
 	if not cranes_enabled or crane.waiting or not crane.loaded or int(crane.release_column) < 0 \
 			or (index >= 0 and repair.workers[index].broken):
 		return INF
 	var distance := (float(crane.release_column) + 0.5 - float(crane.x)) * int(crane.direction)
-	return maxf(0.0, distance) / (tuning.crane_speed * overload.rate())
+	return maxf(0.0, distance) / (tuning.crane_speed * delivery_rate())
 
 
 func is_clearing_crate(crate_id: int) -> bool:
@@ -238,7 +268,7 @@ func is_clearing_crate(crate_id: int) -> bool:
 func match_result(ended_at: String) -> Dictionary:
 	if state != "over" or loss_reason not in LOSS_REASONS:
 		return {}
-	return {"ended_at": ended_at, "duration_ms": roundi(ticks * STEP * 1000.0),
+	return {"ended_at": ended_at, "score_rules": SCORE_RULES, "duration_ms": roundi(ticks * STEP * 1000.0),
 		"score": score, "lines": lines, "crates": cleared_crates, "best_combo": best_combo,
 		"reason": loss_reason, "broken_crates": broken_crates}
 
@@ -256,6 +286,10 @@ func advance(delta: float, axis: float, jump_pressed: bool = false, pull_held: b
 	if mallet_pressed and mallet_charges > 0 and state == "playing":
 		_mallet_pending = true
 	if state == "playing":
+		if not _dash_requested and bool(bonus_input.get("dash_pressed", false)):
+			_dash_requested = true
+			_dash_axis = axis if not is_zero_approx(axis) else float(facing)
+			_dash_boost = bool(bonus_input.get("speed_held", false))
 		_lamp_pending = _lamp_pending or bool(bonus_input.get("lamp_pressed", false))
 		_goggles_pending = _goggles_pending or bool(bonus_input.get("goggles_pressed", false))
 		_shot_pending = _shot_pending or bool(bonus_input.get("slingshot_pressed", false))
@@ -340,6 +374,10 @@ func _destroy_crate(crate: Dictionary, row: bool = false) -> void:
 		broken_crates += 1
 	if crate.material == "metal":
 		return
+	if crate.get("special", "") == "tools":
+		rewards.present(self, crate.tools, Vector2(float(crate.x) + 0.5, float(crate.y) + 0.78))
+		events.append({"type": "tools"})
+		return
 	var roll := _loot_rng.randf()
 	if roll < DROP_CHANCE:
 		var kind: String = CAPACITIES.keys()[_loot_rng.randi_range(0, CAPACITIES.size() - 1)]
@@ -355,6 +393,10 @@ func _destroy_crate(crate: Dictionary, row: bool = false) -> void:
 
 func _move_items() -> void:
 	for item in ground_items:
+		if item.get("opening", false):
+			continue
+		if item.has("destination"):
+			item.x = move_toward(item.x, item.destination, 5.2 * STEP)
 		var bottom := float(item.y)
 		var surfaces := _item_surfaces(float(item.x), bottom, ITEM_RADIUS, ITEM_RADIUS * 2)
 		var ceiling := surfaces.x
@@ -455,6 +497,7 @@ func _check_trap_contact() -> void:
 		else:
 			_caught_trap = trap
 			trap_hold_time = TRAP_HOLD_SECONDS
+			_finish_dash()
 			player_velocity = Vector2.ZERO
 			cancel_grab()
 			cancel_jump_input()
@@ -523,6 +566,11 @@ func pick_up_nearest() -> String:
 	var charges := int(item.charges)
 	var progress := float(item.progress)
 	var old := equipped_in_slot(kind)
+	if item.has("choice"):
+		for slot in SLOTS:
+			if kind in SLOTS[slot]:
+				clockwork.wind(slot)
+		rewards.retire(ground_items, ticks, item)
 	if old.is_empty():
 		ground_items.erase(item)
 	else:
@@ -563,6 +611,8 @@ func _hit_ground_items(crate: Dictionary, start: float, end: float, sideways: bo
 	var hit: Dictionary = {}
 	var metal: bool = crate.material == "metal"
 	for item in ground_items.duplicate():
+		if item.get("opening", false):
+			continue
 		var distance := _ground_contact(crate, item, direction, leading_edge, sideways, ITEM_RADIUS, ITEM_RADIUS * 2)
 		if distance > closest:
 			continue
@@ -654,6 +704,7 @@ func cancel_jump_input() -> void:
 
 
 func cancel_bonus_input() -> void:
+	_dash_requested = false
 	cancel_jump_input()
 	_lamp_pending = false
 	_goggles_pending = false
@@ -664,6 +715,7 @@ func cancel_bonus_input() -> void:
 
 func _tick(axis: float, pull_held: bool, jump_held: bool, speed_held: bool) -> void:
 	ticks += 1
+	rewards.advance(ticks)
 	_push_contact_id = -1
 	_sliding_push_direction = 0.0
 	_sliding_pull = false
@@ -672,7 +724,15 @@ func _tick(axis: float, pull_held: bool, jump_held: bool, speed_held: bool) -> v
 		_advance_clear()
 		return
 	elapsed += STEP
+	var previous_phase := overload.phase
 	overload.advance(elapsed)
+	if previous_phase != overload.phase:
+		deliveries.overload_pending = overload.phase == StackCraneOverload.Phase.ACTIVE
+	dash_cooldown = maxf(0.0, dash_cooldown - STEP * (1.0 + tuning.dash_haste * int(clockwork.level.feet)))
+	dash_dust_time = maxf(0.0, dash_dust_time - STEP)
+	if _dash_requested and dash_ready() and not _gloves_take_control(pull_held):
+		_start_dash(_dash_axis, _dash_boost)
+	_dash_requested = false
 	_jump_buffer = maxf(0.0, _jump_buffer - STEP)
 	_coyote = 0.085 if grounded else maxf(0.0, _coyote - STEP)
 	_update_lamp()
@@ -685,7 +745,9 @@ func _tick(axis: float, pull_held: bool, jump_held: bool, speed_held: bool) -> v
 	if trap_hold_time > 0.0:
 		_advance_trap_hold()
 	else:
-		if _gloves_take_control(pull_held):
+		if dash_remaining > 0.0:
+			_walk_player(float(facing), false)
+		elif _gloves_take_control(pull_held):
 			_move_with_gloves(pull_held and gloves_charges > 0)
 		else:
 			_walk_player(axis, speed_held)
@@ -693,6 +755,7 @@ func _tick(axis: float, pull_held: bool, jump_held: bool, speed_held: bool) -> v
 		_move_player_vertically(jump_held)
 	_move_items()
 	_move_traps()
+	clockwork.advance(self)
 	_move_crates()
 	if state == "over":
 		return
@@ -879,10 +942,12 @@ func _move_player_vertically(jump_held: bool) -> void:
 	elif _air_jump_requested and boots_charges > 0 and player.y > PLAYER_TOP + EPS:
 		player_velocity.y = -tuning.jump_speed
 		boots_charges -= 1
+		air_dash_used = false
 		events.append({"type": "air_jump"})
 	_air_jump_requested = false
 	player_velocity.y = minf(player_velocity.y + tuning.gravity * STEP, 12.0)
 	var proposed_y := player.y + player_velocity.y * STEP
+	var landing := not grounded and player_velocity.y > 0.0
 	grounded = false
 	if player_velocity.y >= 0.0:
 		var support := _player_support()
@@ -891,11 +956,27 @@ func _move_player_vertically(jump_held: bool) -> void:
 			player_velocity.y = 0.0
 			grounded = true
 			_land_player()
+			if landing:
+				_try_spring(support)
 	else:
 		proposed_y = _move_player_up(proposed_y)
 	if proposed_y < PLAYER_TOP and (boots_equipped or _spring_flight):
 		player_velocity.y = maxf(player_velocity.y, 0.0)
 	player.y = maxf(PLAYER_TOP, proposed_y)
+
+
+func _try_spring(support: float) -> void:
+	for crate in crates:
+		if crate.get("special", "") != "spring" or absf(crate.y - support) > EPS:
+			continue
+		if not _overlap(player.x, tuning.player_width, crate.x, 1.0, 0.04):
+			continue
+		crate.special = ""
+		crate.sprung = ticks
+		_spring_flight = true
+		_launch_ground_jump(sqrt(2 * tuning.gravity * tuning.spring_height) + tuning.gravity * STEP * 0.5)
+		events.append({"type": "bounce"})
+		return
 
 
 func player_bounds() -> Rect2:
@@ -913,6 +994,38 @@ func push_bounds() -> Rect2:
 	return bounds
 
 
+func dash_ready() -> bool:
+	return state == "playing" and dash_remaining <= 0.0 and dash_cooldown <= EPS \
+		and (grounded or not air_dash_used) and trap_hold_time <= 0.0 \
+		and not is_pulling() and not is_strong_pushing() and grabbed_crate_id < 0 \
+		and not crates.any(func(c: Dictionary) -> bool: return c.has("metal_push"))
+
+
+func _start_dash(axis: float, speed_held: bool) -> void:
+	if not is_zero_approx(axis):
+		facing = 1 if axis > 0 else -1
+	dash_remaining = tuning.dash_distance
+	if speed_held and speed_boots_charges > 0:
+		dash_remaining = tuning.dash_boot_distance
+		_spend_speed_distance(1.0)
+	_dash_speed = dash_remaining / tuning.dash_duration
+	dash_cooldown = tuning.dash_recovery
+	air_dash_used = not grounded
+	events.append({"type": "dash", "direction": facing})
+
+
+func _finish_dash() -> void:
+	if dash_remaining > 0.0:
+		dash_stop = player + Vector2(tuning.player_width * 0.5, tuning.player_height)
+		dash_dust_time = 0.18
+	dash_remaining = 0.0
+
+
+func _contact_push(crate: Dictionary, direction: int) -> void:
+	if _try_push(crate, direction) and dash_remaining > 0.0:
+		crate.impulse = true
+
+
 func _walk_player(axis: float, speed_held: bool) -> void:
 	var body := player_bounds()
 	var width := body.size.x
@@ -920,6 +1033,8 @@ func _walk_player(axis: float, speed_held: bool) -> void:
 	if not is_zero_approx(axis):
 		facing = 1 if axis > 0.0 else -1
 	var step := axis * tuning.player_speed * STEP
+	if dash_remaining > 0.0:
+		step = axis * minf(dash_remaining, _dash_speed * STEP)
 	var boosting := speed_held and speed_boots_charges > 0
 	if boosting:
 		step = signf(step) * minf(absf(step) * SPEED_BOOTS_MULTIPLIER,
@@ -931,12 +1046,18 @@ func _walk_player(axis: float, speed_held: bool) -> void:
 		if not _overlap(proposed_x, width, float(crate.x), 1.0):
 			continue
 		if axis > 0.0 and player.x + width <= float(crate.x) + 0.04:
-			_try_push(crate, 1)
+			_contact_push(crate, 1)
 			proposed_x = minf(proposed_x, float(crate.x) - width)
 		elif axis < 0.0 and player.x >= float(crate.x) + 0.96:
-			_try_push(crate, -1)
+			_contact_push(crate, -1)
 			proposed_x = maxf(proposed_x, float(crate.x) + 1.0)
 	player.x = clampf(proposed_x, 0.0, tuning.columns - width)
+	if dash_remaining > 0.0:
+		var distance := absf(player.x - old_x)
+		if distance + EPS < absf(step) or distance + EPS >= dash_remaining:
+			_finish_dash()
+		else:
+			dash_remaining -= distance
 	if boosting:
 		_spend_speed_distance(maxf(0.0, (player.x - old_x) * signf(axis)))
 
@@ -1119,6 +1240,7 @@ func _player_support() -> float:
 
 
 func _land_player() -> void:
+	air_dash_used = false
 	_spring_flight = false
 	if boots_charges == 0:
 		boots_equipped = false
@@ -1167,6 +1289,7 @@ func _strong_step_clear(first: Dictionary, second: Dictionary, shift: float) -> 
 
 func _cancel_strong_push() -> void:
 	for crate in _strong_pair:
+		crate.erase("impulse")
 		crate.target_x = crate.x
 	_strong_pair.clear()
 	_strong_direction = 0
@@ -1181,7 +1304,7 @@ func _advance_strong_push() -> float:
 		_cancel_strong_push()
 		return 0.0
 	var x := float(first.x)
-	var next_x := move_toward(x, float(first.target_x), tuning.push_speed * STEP)
+	var next_x := move_toward(x, float(first.target_x), _push_speed(first) * STEP)
 	var shift := next_x - x
 	if not _strong_step_clear(first, second, shift):
 		_cancel_strong_push()
@@ -1246,11 +1369,17 @@ func _try_push(crate: Dictionary, direction: int) -> bool:
 	return true
 
 
+func _push_speed(crate: Dictionary) -> float:
+	return tuning.dash_push_speed if crate.has("impulse") else tuning.push_speed
+
+
 func _move_crate_horizontally(crate: Dictionary) -> float:
 	# Revalidate the entire horizontal step at the CURRENT height. A push can
 	# start above a neighbour, then descend into its side before it finishes.
 	var old_x := float(crate.x)
-	var desired := move_toward(old_x, float(crate.target_x), tuning.push_speed * STEP)
+	if old_x == float(crate.target_x) and not crate.has("metal_push") and not crate.has("impulse"):
+		return 0.0
+	var desired := move_toward(old_x, float(crate.target_x), _push_speed(crate) * STEP)
 	var resolved := clampf(desired, 0.0, tuning.columns - 1.0)
 	for other in crates:
 		if other.id == crate.id or not _overlap(float(crate.y), 1.0, float(other.y), 1.0, 0.0):
@@ -1272,6 +1401,8 @@ func _move_crate_horizontally(crate: Dictionary) -> float:
 			"charges": strong_arms_charges, "player_x": player.x, "player_y": player.y,
 			"facing": int(crate.metal_push)})
 		crate.erase("metal_push")
+	if absf(float(crate.target_x) - resolved) <= EPS:
+		crate.erase("impulse")
 	if int(crate.id) == _pushed_crate_id and absf(float(crate.target_x) - resolved) <= EPS:
 		_pushed_crate_id = -1
 	return resolved - old_x if resolved == desired else 0.0
@@ -1305,6 +1436,8 @@ func _move_crates() -> void:
 			if _overlap(float(crate.x), 1.0, float(other.x), 1.0, 0.0):
 				if old_bottom <= float(other.y) + EPS:
 					support = minf(support, float(other.y))
+					if support == old_bottom:
+						break
 		var landed := new_y + 1.0 >= support
 		if landed:
 			new_y = support - 1.0
@@ -1371,6 +1504,7 @@ func _begin_clear_if_full() -> bool:
 	cancel_grab()
 	cancel_mallet_swing()
 	_cancel_spring_charge()
+	_finish_dash()
 	_clear_ids = ids
 	state = "clearing"
 	clear_elapsed = 0.0
@@ -1378,9 +1512,33 @@ func _begin_clear_if_full() -> bool:
 	chain += 1
 	best_combo = maxi(best_combo, chain)
 	lines += 1
-	score += tuning.points_per_line
+	for slot in SLOTS:
+		if not equipped_in_slot(SLOTS[slot][0]).is_empty():
+			clockwork.wind(slot)
+	if lines == 1:
+		rewards.retire(ground_items, ticks)
+	score += tuning.points_per_line * mini(chain, tuning.chain_limit)
+	if overload.phase == StackCraneOverload.Phase.ACTIVE:
+		_recharge()
 	events.append({"type": "line", "chain": chain, "score": score})
 	return true
+
+
+func _recharge() -> void:
+	recharge_tick = ticks
+	dash_cooldown = 0.0
+	air_dash_used = false
+	for kind: String in CAPACITIES:
+		var charges := equipped_charges(kind)
+		if charges < 0:
+			continue
+		if kind == "watch_cap":
+			watch_cap_time = minf(watch_cap_time + 1.0, WATCH_CAP_SECONDS)
+		elif kind == "speed_boots" and charges == SPEED_BOOTS_MAX_CHARGES:
+			speed_boots_progress = 0.0
+		else:
+			set(kind + "_charges", mini(charges + 1, CAPACITIES[kind]))
+	events.append({"type": "recharge"})
 
 
 func _advance_clear() -> void:
@@ -1425,20 +1583,23 @@ func _crane_entrance(direction: int) -> float:
 	return -CRANE_EDGE_MARGIN if direction > 0 else tuning.columns + CRANE_EDGE_MARGIN
 
 
-func _enter_crane(crane: Dictionary) -> void:
+func _enter_crane(crane: Dictionary, first_pass := false) -> void:
 	crane.x = _crane_entrance(int(crane.direction))
 	crane.loaded = true
 	crane.variant = _take_crate_variant()
-	crane.material = "metal" if _material_rng.randf() < METAL_CHANCE else "wood"
+	var load_kind := deliveries.cargo(_material_rng.randf())
+	crane.material = "metal" if load_kind == "metal" else "wood"
+	crane.special = load_kind if load_kind in ["spring", "tools"] else ""
+	crane.tools = rewards.pair(CAPACITIES.keys()) if load_kind == "tools" else []
 	crane.waiting = false
 	crane.wait_remaining = 0.0
-	crane.release_column = _rng.randi_range(0, tuning.columns - 1)
+	crane.release_column = deliveries.column(_rng.randi_range(0, tuning.columns - 1), crates, first_pass)
 	crane.open_time = 0.0
 
 
 func _advance_crane(index: int) -> void:
 	var crane := cranes[index]
-	var travel_step := STEP * overload.rate()
+	var travel_step := STEP * delivery_rate()
 	if crane.waiting:
 		crane.wait_remaining = maxf(0.0, float(crane.wait_remaining) - travel_step)
 		if float(crane.wait_remaining) <= EPS:
@@ -1469,6 +1630,9 @@ func _try_crane_release(index: int) -> void:
 			return
 		if _crane_column_is_free(column):
 			var crate := add_crate(float(column), CRATE_RELEASE_Y, 0.0, int(crane.variant), str(crane.material))
+			crate.special = crane.get("special", "") if crate.material == "wood" else ""
+			crate.tools = crane.get("tools", [])
+			deliveries.delivered(crate.special)
 			crane.loaded = false
 			crane.open_time = tuning.crane_open_time
 			events.append({"type": "drop", "count": 1, "crane": index,

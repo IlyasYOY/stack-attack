@@ -2,9 +2,9 @@
 
 | Asset | Project source | Verification |
 | --- | --- | --- |
-| Workshop pixel sprites | [generate_art.py](../scripts/generate_art.py) | The generator draws sprites and atlases from primitives. Running it and the font generator in a clean directory reproduces 28 PNGs pixel for pixel. |
+| Workshop pixel sprites | [generate_art.py](../scripts/generate_art.py) | The generator draws sprites and atlases from primitives. Running it and the font generator in a clean directory reproduces 29 PNGs including the dash pose pixel for pixel. |
 | Cyrillic and Latin bitmap font | [generate_font.py](../scripts/generate_font.py) | The script defines the glyph matrices and uses them to produce the atlas and the `workshop_font.fnt` descriptor. |
-| Music and sound effects | [generate_audio.py](../scripts/generate_audio.py) | Procedural synthesis reproduces all 36 WAV files in this version byte for byte. |
+| Music and sound effects | [generate_audio.py](../scripts/generate_audio.py) | Procedural synthesis reproduces all 40 WAV files including dash, bounce, tools and recharge in this version byte for byte. |
 | Game icon | [icon.svg](../art/icon.svg) | The repository includes the vector source. The [art brief](workshop-visual.md) identifies the icon as original work. |
 
 ## Eight additional project PNGs

@@ -41,6 +41,7 @@ var qa_release_events: Array[Dictionary] = []
 var speed_pointers := {}
 var speed_keys := {}
 var jump_pending := false
+var dash_pending := false
 var mallet_pending := false
 var lamp_pending := false
 var head_key_held := false
@@ -642,6 +643,7 @@ func _release_controls() -> void:
 	head_action_pending = false
 	_release_speed_input()
 	jump_pending = false
+	dash_pending = false
 	mallet_pending = false
 	lamp_pending = false
 	head_key_held = false
@@ -774,6 +776,11 @@ func _input(event: InputEvent) -> void:
 		return
 	if screen != "playing":
 		return
+	if event is InputEventKey and event.physical_keycode == KEY_X:
+		if event.pressed and not event.echo:
+			dash_pending = true
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.physical_keycode == KEY_E:
 		if event.pressed and not event.echo:
 			_pick_up()
@@ -898,11 +905,13 @@ func _pointer(id: int, position: Vector2, down: bool, just_pressed: bool = false
 		return
 	var action := ""
 	for candidate in world.controls:
-		if candidate in ["left", "right", "jump"] and world.controls[candidate].has_point(position):
+		if candidate in ["left", "right", "jump", "dash"] and world.controls[candidate].has_point(position):
 			action = candidate
 			break
 	if not action.is_empty():
 		pointers[id] = action
+		if action == "dash" and just_pressed:
+			dash_pending = true
 		if action == "jump" and not jump_pointers.has(id):
 			jump_pointers[id] = true
 			jump_pending = true
@@ -947,10 +956,11 @@ func _advance_game(delta: float, realtime: float = -1.0) -> bool:
 	world.pressed_actions = actions
 	world.axis = 0.0 if pulling else axis
 	model.advance(delta, axis, jump_pending, pull_held, mallet_pending,
-		{"jump_held": _jump_held(), "lamp_pressed": lamp_pending, "speed_held": speed_held,
+		{"dash_pressed": dash_pending, "jump_held": _jump_held(), "lamp_pressed": lamp_pending, "speed_held": speed_held,
 			"goggles_pressed": head_action_pending, "watch_held": head_held,
 			"slingshot_pressed": shot_pending, "real_delta": delta if realtime < 0.0 else realtime})
 	jump_pending = false
+	dash_pending = false
 	mallet_pending = false
 	lamp_pending = false
 	head_action_pending = false
@@ -1017,7 +1027,7 @@ func _advance_game(delta: float, realtime: float = -1.0) -> bool:
 					if qa_crane_releases.size() > 24:
 						qa_crane_releases.pop_front()
 			"line":
-				sound.effect("line")
+				sound.line(int(event.chain))
 				world.cancel_mallet_swing()
 				world.line_effect(int(event.chain))
 			"over":
@@ -1040,6 +1050,11 @@ func _advance_game(delta: float, realtime: float = -1.0) -> bool:
 func _workshop_event(event: Dictionary, haptics: bool = true) -> void:
 	var kind: String = event.type
 	match kind:
+		"flywheel": sound.effect("tools" if event.slot == "hands" else "helmet_hit", haptics)
+		"dash", "tools", "bounce", "recharge":
+			sound.effect(kind, haptics)
+			if kind == "recharge" and haptics:
+				world._layout()
 		"watch_start", "watch_end", "watch_break", "trap_warning", "trap_open", "trap_crushed", \
 		"trap_caught", "trap_escape", "trap_disarmed", "mallet_ring", "metal_land", "metal_impact", \
 		"slingshot_fire", "crane_break", "mechanic_repair", "crane_fixed", "mechanic_hit", "mechanic_land":
@@ -1102,7 +1117,7 @@ func _advance_demo(delta: float) -> bool:
 			"jump", "land": sound.effect(str(event.type), false)
 			"over": sound.loss(event.reason, false)
 			"line":
-				sound.effect("line", false)
+				sound.line(int(event.chain), false)
 				world.line_effect(int(event.chain))
 	return demo.model.is_crate_sliding(demo.axis, false)
 
@@ -1181,7 +1196,7 @@ func _publish_qa() -> void:
 	var retiring_ids := []
 	for crate in world.model.crates:
 		visible_crates.append({"id": crate.id, "x": crate.x, "y": crate.y, "color": crate.color,
-			"variant": crate.variant, "material": crate.material})
+			"variant": crate.variant, "material": crate.material, "special": crate.get("special", "")})
 		if world.model.is_clearing_crate(int(crate.id)):
 			retiring_ids.append(crate.id)
 	var cranes := []
@@ -1193,7 +1208,7 @@ func _publish_qa() -> void:
 		cranes.append({"x": crane.x, "direction": crane.direction, "loaded": crane.loaded,
 			"waiting": crane.waiting, "wait_remaining": crane.wait_remaining,
 			"release_column": crane.release_column, "open_time": crane.open_time, "variant": crane.variant,
-			"material": crane.material, "repair_phase": world.model.repair.workers[index].phase,
+			"material": crane.material, "special": crane.get("special", ""), "repair_phase": world.model.repair.workers[index].phase,
 			"broken": world.model.repair.workers[index].broken})
 		cargo_rects.append([cargo.position.x, cargo.position.y, cargo.size.x, cargo.size.y])
 		var trolley := world.crane_trolley_center(index)
@@ -1216,6 +1231,9 @@ func _publish_qa() -> void:
 			"events": qa_release_events},
 		"session": session, "ticks": model.ticks, "state": model.state,
 		"animation_held": qa_animation_held,
+		"flywheels": model.clockwork.level, "delivery_rate": model.delivery_rate(),
+		"pattern": model.deliveries.pattern, "recharge_tick": model.recharge_tick,
+		"dash_cooldown": model.dash_cooldown, "dash_remaining": model.dash_remaining,
 		"jump_pending": jump_pending, "jump_held": _jump_held(),
 		"pull_held": _pull_held(), "pull_in_progress": model.is_pulling(),
 		"ground_items": model.ground_items, "nearest_item": model.nearest_item(),
@@ -1394,7 +1412,7 @@ func _qa_command() -> void:
 		return
 	if str(request.get("scenario", "")) == "release_board" and screen == "playing":
 		var board := str(request.get("case", ""))
-		if board in ["input", "cap", "boots", "goggles", "repair", "metal"]:
+		if board in ["input", "cap", "boots", "goggles", "repair", "metal", "dash", "tools", "spring", "recharge", "flywheels"]:
 			_qa_prepare_equipment_board(bool(request.get("animation_hold", false)))
 			preload("res://game/qa_demo_boards.gd").prepare_release(model, board)
 			_show_screen("playing")
@@ -1419,9 +1437,12 @@ func _qa_command() -> void:
 		qa_freeze_demo = false
 		return
 	if str(request.get("scenario", "")) == "demo_crush" and _background_demo():
-		demo.model.state = "playing"
+		# The demo may already wear a helmet. Use the same deterministic
+		# iron impact as the headless demo isolation test.
+		demo.model.reset(7481)
 		demo.model.crates.clear()
-		demo.model.add_crate(floorf(demo.model.player.x), demo.model.player.y - 1.01, 6.0)
+		var head := demo.model.player
+		demo.model.add_crate(floorf(head.x), head.y - 1.02, 6.0, -1, "metal")
 		return
 	if str(request.get("scenario", "")) == "statistics_menu" and screen in ["menu", "statistics"]:
 		_qa_show_statistics()
@@ -1480,6 +1501,7 @@ func _qa_command() -> void:
 		qa_hero_pose = true
 		model.cancel_grab()
 		model.crates.clear()
+		model.ground_items.clear()
 		model.player = Vector2(4.3, TUNING.rows - TUNING.player_height)
 		model.player_velocity = Vector2.ZERO
 		model.grounded = pose != "jump"
@@ -1544,6 +1566,7 @@ func _qa_crate_appearance(request: Dictionary) -> void:
 	world.reset_mallet_effects()
 	target.cancel_grab()
 	target.crates.clear()
+	target.ground_items.clear()
 	target.state = "playing"
 	var stacks := bool(request.get("stacks", false))
 	var default_x := (TUNING.columns - TUNING.player_width) * 0.5 if stacks else 8.4
@@ -1595,6 +1618,7 @@ func _qa_prepare_equipment_board(hold: bool) -> void:
 	model.crates.clear()
 	model.ground_items.clear()
 	model.traps.clear()
+	model.clockwork = StackClockwork.new()
 	model.repair.reset(14)
 	model._loot_rng.seed = 14
 	model.cranes_enabled = false
