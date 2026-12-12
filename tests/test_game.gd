@@ -32,6 +32,7 @@ func empty(columns: int = 10, rows: int = 11) -> StackSimulation:
 	config.rows = rows
 	var game := Simulation.new(config, 7481)
 	game.crates.clear()
+	game.ground_items.clear()
 	game.player = Vector2(2, rows - config.player_height)
 	game.cranes_enabled = false
 	return game
@@ -43,6 +44,7 @@ func advance(game: StackSimulation, duration: float, axis: float = 0.0) -> void:
 
 
 func run() -> void:
+	preload("res://tests/test_dynamic_shift.gd").run(check)
 	movement_and_jump()
 	pushing_and_danger()
 	air_push_at_wall()
@@ -380,7 +382,7 @@ func clearing() -> void:
 	check(chain_game.is_clearing_crate(chain_ids[0]) and not chain_game.is_clearing_crate(chain_ids[1]),
 		"The next row must retire with its own IDs after the first collapse")
 	advance(chain_game, 86 * Simulation.STEP)
-	check(chain_game.lines == 2 and chain_game.score == 200, "Successive full bottom rows clear without score multipliers")
+	check(chain_game.lines == 2 and chain_game.score == 300, "Successive full bottom rows apply the second-row multiplier")
 	check(chain_game.crates.is_empty() and chain_game.state == "playing", "A chain must finish with safe descent")
 	check(chain_game.chain == 0 and chain_game.best_combo == 2, "The longest chain must survive the reset of the current chain")
 	var ended_at := "2026-11-15T22:04:35"
@@ -389,7 +391,7 @@ func clearing() -> void:
 		chain_game.add_crate(0, row)
 	chain_game.advance(Simulation.STEP, 0)
 	var result := chain_game.match_result(ended_at)
-	check(result == {"ended_at": ended_at, "duration_ms": 1208, "score": 200, "lines": 2,
+	check(result == {"ended_at": ended_at, "duration_ms": 1208, "score": 300, "score_rules": 2, "lines": 2,
 		"crates": 8, "broken_crates": 0, "best_combo": 2, "reason": "overflow"}, "A match result must count clear ticks and preserve the final counters and loss reason")
 	check(result.duration_ms > chain_game.elapsed * 1000, "The match duration must include time spent in clear animations")
 	chain_game.reset(7481)
@@ -1226,7 +1228,7 @@ func helmet_falling_hits() -> void:
 	clearing_game.helmet_charges = 3
 	add_full_rows(clearing_game, 2)
 	clearing_game.advance(2.0, 0)
-	check(clearing_game.helmet_charges == 3 and clearing_game.lines == 2 and clearing_game.score == 200
+	check(clearing_game.helmet_charges == 3 and clearing_game.lines == 2 and clearing_game.score == 300
 		and clearing_game.cleared_crates == 8 and clearing_game.best_combo == 2,
 		"Clear and collapse must preserve the helmet and count only their own line crates")
 
@@ -1352,7 +1354,7 @@ func loss_conditions() -> void:
 	check(crushed.events == [{"type": "over", "reason": "crushed", "score": 0}], "Crush must still emit the ordinary loss event")
 	var ended_at := "2026-11-15T21:52:35"
 	var crush_result := crushed.match_result(ended_at)
-	check(crush_result == {"ended_at": ended_at, "duration_ms": 317, "score": 0, "lines": 0,
+	check(crush_result == {"ended_at": ended_at, "duration_ms": 317, "score": 0, "score_rules": 2, "lines": 0,
 		"crates": 0, "broken_crates": 0, "best_combo": 0, "reason": "crushed"}, "Crush must preserve the ordinary final result and duration")
 	var final_ticks := crushed.ticks
 	var final_player := crushed.player
@@ -1490,6 +1492,7 @@ func crane_cycles(overloaded: bool) -> int:
 	if overloaded:
 		game.overload.phase = StackCraneOverload.Phase.ACTIVE
 		game.overload.phase_end = 25.0
+	game.tuning.batch_speed_step = 0.0 # Isolate overload from shift progression.
 	var rate := game.overload.rate()
 	var stride := game.tuning.crane_speed * Simulation.STEP * rate
 	var released := [false, false]
@@ -1613,7 +1616,7 @@ func storage() -> void:
 		"crushed": 1, "overflow": 1, "average_duration_ms": 10351, "max_duration_ms": 12601},
 		"Aggregates must use all finished matches and a rounded average duration")
 	var migrated: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
-	check(migrated.version == 3, "The next save must upgrade the existing profile file")
+	check(migrated.version == 4, "The next save must upgrade the existing profile file")
 	var migrated_profile := Profile.new(path)
 	check(is_equal_approx(migrated_profile.music, .2) and migrated_profile.effects == 0 and not migrated_profile.vibration,
 		"The upgraded save must retain the legacy settings on reload")

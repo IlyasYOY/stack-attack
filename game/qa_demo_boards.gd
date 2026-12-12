@@ -6,6 +6,7 @@ static func prepare(name: String) -> StackDemo:
 	var game := demo.model
 	game.cranes_enabled = false
 	game.crates.clear()
+	game.ground_items.clear()
 	game.grounded = true
 	var floor_y := float(game.tuning.rows - 1)
 	game.player = Vector2(0.04, game.tuning.rows - game.tuning.player_height)
@@ -30,6 +31,7 @@ static func prepare(name: String) -> StackDemo:
 static func prepare_release(game: StackSimulation, scenario: String) -> void:
 	game.reset(7481)
 	game.crates.clear()
+	game.ground_items.clear()
 	game.cranes_enabled = false
 	var floor_y := float(game.tuning.rows)
 	game.player = Vector2(4.3, floor_y - game.tuning.player_height)
@@ -38,6 +40,43 @@ static func prepare_release(game: StackSimulation, scenario: String) -> void:
 		crane.wait_remaining = 12.0
 		crane.material = "wood"
 	match scenario:
+		"dash":
+			game.player.x = 2.4
+			game.strong_arms_charges = 3
+			game.add_crate(4, 10)
+			game.add_crate(5, 10)
+		"spring":
+			game.player = Vector2(4.2, 6.5)
+			game.grounded = false
+			game.boots_equipped = true
+			game.boots_charges = 3
+			game.add_crate(4, 10).special = "spring"
+		"tools":
+			game.player.x = 3.44
+			game.mallet_charges = 3
+			var box := game.add_crate(4, 10)
+			box.special = "tools"
+			box.tools = ["helmet", "boots"]
+		"flywheels":
+			game.player.x = 4.2
+			game.clockwork.level = {"head": 2, "hands": 3, "feet": 1}
+			game.clockwork.loader_wait = 1.3
+			game.add_crate(4, 3, 2.0)
+			for x in [0, 1, 2, 6, 8, 9]:
+				game.add_crate(x, 10)
+			game.add_crate(6, 9)
+		"recharge":
+			game.overload.phase = StackCraneOverload.Phase.ACTIVE
+			game.overload.phase_end = 10
+			game.player.y -= 2.0
+			game.dash_cooldown = 1.4
+			game.helmet_charges = 3
+			game.gloves_charges = 2
+			game.boots_equipped = true
+			game.boots_charges = 4
+			for i in range(10):
+				game.add_crate(i, 10, 0, -1, "metal")
+				game.add_crate(i, 9, 0, -1, "metal")
 		"input":
 			game.player.x = 1.5
 			game.watch_cap_time = 5.0

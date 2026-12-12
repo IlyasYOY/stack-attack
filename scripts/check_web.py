@@ -15,7 +15,7 @@ from pathlib import Path
 import sys
 import threading
 import time
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
+from playwright.sync_api import sync_playwright
 from PIL import Image, ImageChops, ImageStat
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -42,6 +42,7 @@ group.add_argument('--gloves-only', action='store_true', help='Check hold-to-pul
 group.add_argument('--release-only', action='store_true', help='Check the new equipment controls in Chromium')
 group.add_argument('--release-video', action='store_true', help='Record workshop release scenarios from the game canvas')
 group.add_argument('--locales-only', action='store_true', help='Check system locales and saved language choices')
+group.add_argument('--dynamic-only', action='store_true', help='Check shift mechanics and capture short clips')
 args = parser.parse_args()
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,7 +125,7 @@ def button(page, name, touch=False):
 def check_touch_control_layout(snapshot, *, touch=True):
     width, height = snapshot['viewport']
     field_x, field_y, field_width, field_height = snapshot['field']
-    expected = {'left', 'right', 'jump'}
+    expected = {'left', 'right', 'jump', 'dash'}
     if snapshot['gloves_charges'] > 0:
         expected.add('grab')
     if snapshot['mallet_charges'] > 0:
@@ -139,19 +140,19 @@ def check_touch_control_layout(snapshot, *, touch=True):
         if release.get(remaining, 0) > 0:
             expected.add(key)
     if not touch:
-        expected = {'left', 'right', 'jump'}
+        expected = {'left', 'right', 'jump', 'dash'}
     assert snapshot['controls'].keys() == expected
     row_y = snapshot['controls']['jump'][1]
     hud_rects = [snapshot['equipment_body']]
     hud_rects.extend(hud['rect'] for name, hud in snapshot.items() if name.endswith('_hud') and hud)
     if 'pickup' in snapshot['buttons']:
         hud_rects.append(snapshot['buttons']['pickup'])
-    assert all(y + h <= row_y for _, y, _, h in hud_rects), ('Controls overlap the HUD', hud_rects, row_y)
+    assert all(y + h <= min(r[1] for r in snapshot['controls'].values()) for _, y, _, h in hud_rects), ('Controls overlap the HUD', hud_rects, row_y)
     checked = []
     for action, rect in snapshot['controls'].items():
         x, y, w, h = rect
         gap = height - y - h
-        assert y == row_y, ('Action is off the control row', action, rect)
+        assert y in (row_y, row_y-h-6) and w >= 48 and h >= 48, ('Action is off the control row', action, rect)
         if touch:
             assert gap >= (32 if height >= 2 * width else 16), ('Bottom gesture clearance', action, gap)
         else:
@@ -612,7 +613,7 @@ def game_over_screens(browser):
         button(page, 'play', True)
         wait_screen(page, 'playing')
         scenario(page, 'chain')
-        page.wait_for_function('window.stackAttackState.score === 200 && window.stackAttackState.state === "playing"')
+        page.wait_for_function('window.stackAttackState.score === 300 && window.stackAttackState.state === "playing"')
         for reason, fixture in [('crushed','crush'),('overflow','overflow')]:
             assert all(state(page)[key] == value for key, value in geometry.items())
             # Collect actual items; surviving gear stays on the result screen.
@@ -783,7 +784,7 @@ def locale_checks(browser):
             wait_screen(page, 'menu')
             assert state(page)['profile']['language'] == 'system'
             assert page.locator('html').get_attribute('lang') == expected
-            assert statistics_items(page)['play'] == play
+            assert statistics_items(page)['play'] == play, (system, statistics_items(page), state(page)['profile']['language'])
             button(page, 'settings', True)
             wait_screen(page, 'settings')
             fixed_panel(page)
@@ -799,7 +800,7 @@ def locale_checks(browser):
             button(page, 'es', True)
             wait_screen(page, 'settings')
             assert statistics_items(page)['language'] == 'Idioma · Español'
-            page.wait_for_timeout(2800)  # Allow user:// to finish syncing to IndexedDB.
+            page.wait_for_timeout(5500)  # Allow user:// to finish syncing to IndexedDB under software rendering.
             page.reload()
             wait_screen(page, 'menu')
             assert statistics_items(page)['play'] == 'Jugar'
@@ -811,10 +812,10 @@ def locale_checks(browser):
             button(page, 'system', True)
             wait_screen(page, 'settings')
             assert statistics_items(page)['language'] == 'Язык · Как в системе'
-            page.wait_for_timeout(2800)  # Allow user:// to finish syncing to IndexedDB.
+            page.wait_for_timeout(5500)  # Allow user:// to finish syncing to IndexedDB under software rendering.
             page.reload()
             wait_screen(page, 'menu')
-            assert statistics_items(page)['play'] == play
+            assert statistics_items(page)['play'] == play, (system, statistics_items(page), state(page)['profile']['language'])
     print('LOCALES_PASS: system, fallback, manual selection, reload and narrow touch layout', flush=True)
 
 
@@ -944,7 +945,7 @@ def statistics_match_flow(browser):
     button(page, 'play', True)
     wait_screen(page, 'playing')
     scenario(page, 'chain')
-    page.wait_for_function('window.stackAttackState.score === 200 && window.stackAttackState.state === "playing"')
+    page.wait_for_function('window.stackAttackState.score === 300 && window.stackAttackState.state === "playing"')
     button(page, 'pause', True)
     wait_screen(page, 'paused')
     paused = state(page)
@@ -961,7 +962,7 @@ def statistics_match_flow(browser):
     result = state(page)
     scored, = result['profile']['matches']
     assert {key:scored[key] for key in ('score', 'lines', 'crates', 'best_combo', 'reason')} == {
-        'score':200, 'lines':2, 'crates':20, 'best_combo':2, 'reason':'crushed'}
+        'score':300, 'lines':2, 'crates':20, 'best_combo':2, 'reason':'crushed'}
     assert scored['duration_ms'] > paused['active_duration_ms']
     assert scored['duration_ms'] == result['active_duration_ms']
     assert abs(scored['duration_ms'] - result['ticks'] * 1000 / 120) <= 0.5 + 1e-9
@@ -989,7 +990,7 @@ def statistics_match_flow(browser):
     saved_statistics = personal_statistics(result)
     total_duration = scored['duration_ms'] + overflow['duration_ms']
     assert saved_statistics['statistics'] == {
-        'played':2, 'best_score':200, 'total_lines':2, 'total_crates':20, 'total_broken_crates':0,
+        'played':2, 'best_score':300, 'total_lines':2, 'total_crates':20, 'total_broken_crates':0,
         'max_lines':2, 'best_combo':2, 'crushed':1, 'overflow':1,
         'average_duration_ms':(total_duration+1)//2, 'max_duration_ms':max(scored['duration_ms'], overflow['duration_ms'])}
 
@@ -1008,11 +1009,11 @@ def statistics_match_flow(browser):
     wait_screen(page, 'statistics')
     assert not state(page)['statistics_view']['preview']
     items = statistics_items(page)
-    assert items['match_0_score'] == '0' and items['match_1_score'] == '200'
+    assert items['match_0_score'] == '0' and items['match_1_score'] == '300'
     assert items['match_0_status'] == 'Warehouse full' and items['match_1_status'] == 'Crushed by a crate'
     stats = saved_statistics['statistics']
     expected_items = {
-        'played':'Matches played', 'played_value':'2', 'best_score_value':'200', 'lines_crates_value':'2 / 20',
+        'played':'Matches played', 'played_value':'2', 'best_score_value':'300', 'lines_crates_value':'2 / 20',
         'broken_crates_value':'0',
         'max_lines_value':'2', 'best_combo_value':'x2', 'crushed':'Crushed by a crate 1', 'overflow':'Warehouse full 1',
         'duration_value':f"{match_duration(stats['average_duration_ms'])} / {match_duration(stats['max_duration_ms'])}",
@@ -1119,7 +1120,8 @@ def statistics_legacy_profile(browser):
     loaded = state(page)['profile']
     assert loaded['records'] == old_records and len(loaded['matches']) == 1
     assert loaded['statistics']['played'] == loaded['statistics']['overflow'] == 1
-    assert loaded['statistics']['best_score'] == 1800
+    assert loaded['statistics']['legacy_best_score'] == 1800 and loaded['statistics']['best_score'] == 0
+    assert loaded['matches'][0]['score_rules'] == 2
     button(page, 'match_1', True)
     wait_expanded_match(page, 1)
     items = statistics_items(page)
@@ -1156,29 +1158,10 @@ def crane_image(page, name, snapshot, dimensions):
         assert y >= pause_y + pause_height, ('Rail overlaps the top HUD', dimensions, snapshot['crane_rail'])
     cell = snapshot['field'][2] / snapshot['columns']
     for (center_x, center_y), color in zip(snapshot['crane_trolleys'], [(101,154,154), (218,148,79)]):
-        # The engine can advance by a few ticks while Chromium reads back the frame.
         bounds = (round(canvas['x'] + (center_x-cell)*scale_x), round(canvas['y'] + (center_y-cell/3)*scale_y),
                   round(canvas['x'] + (center_x+cell)*scale_x), round(canvas['y'] + (center_y+cell/3)*scale_y))
         assert color in image.crop(bounds).get_flattened_data(), ('A trolley was not rendered', name, dimensions, center_x, center_y)
     return str(path.relative_to(ROOT))
-
-
-def crane_release_frame(page):
-    for attempt in range(2):
-        try:
-            return page.wait_for_function('''() => {
-                const current = window.stackAttackState;
-                const release = current.crane_releases[0];
-                if (!release || current.ticks < release.tick + 16) return false;
-                const crate = current.visible_crates.find(crate => crate.id === release.crate_id);
-                return crate && crate.y > -.85 && crate.y < 0 && current.cranes[release.crane].open_time > 0
-                    && current.cranes[1 - release.crane].loaded ? current : false;
-            }''', timeout=5000).json_value()
-        except PlaywrightTimeoutError:
-            if attempt:
-                raise
-            # A slow frame can skip the short opening window between QA samples.
-            start_crane_preview(page)
 
 
 def crane_cycle(page, snapshot):
@@ -1256,17 +1239,23 @@ def crane_checks(browser):
         page.set_viewport_size({'width':width, 'height':height})
         layout = 'landscape' if width > height else 'portrait'
         page.wait_for_function('layout => window.stackAttackState.layout === layout', arg=layout)
-        start_crane_preview(page)
-        crossing = page.wait_for_function('''() => {
-            const current = window.stackAttackState;
-            const [right, left] = current.cranes;
-            return right.loaded && left.loaded && Math.abs(right.x - left.x) < .6 ? current : false;
-        }''', timeout=12000).json_value()
+        # At 3 cells/s from -.75, the pair meets at tick 230. Keep the
+        # exact pose through readback even if the renderer is several frames behind.
+        animation_request(page, 'cranes', animation_hold=True)
+        animation_step(page, 180)
+        crossing = animation_step(page, 50)
+        right, left = crossing['cranes']
+        assert right['loaded'] and left['loaded'] and abs(right['x'] - left['x']) < .6
         shots.append(crane_image(page, 'crossing', crossing, dimensions))
         if dimensions == (320,568):
             print('CRANE_SCREENSHOTS', json.dumps(shots[-1:]), flush=True)
             continue
-        release = crane_release_frame(page)
+        release = animation_step(page, 118)
+        drop, = release['crane_releases']
+        crate, = [c for c in release['visible_crates'] if c['id'] == drop['crate_id']]
+        assert release['ticks'] >= drop['tick'] + 16 and -.85 < crate['y'] < 0
+        assert release['cranes'][drop['crane']]['open_time'] > 0
+        assert release['cranes'][1 - drop['crane']]['loaded']
         shots.append(crane_image(page, 'release', release, dimensions))
         print('CRANE_SCREENSHOTS', json.dumps(shots[-2:]), flush=True)
 
@@ -1461,11 +1450,11 @@ def clear_animation_check(page, dimensions, shots):
     assert set(second['clear_animation']['ids']) == remaining.keys()
     assert {crate['id']: crate['variant'] for crate in second['visible_crates']} == {
         crate_id: crate['variant'] for crate_id, crate in remaining.items()}
-    assert second['score'] == 200 and second['lines'] == 2
+    assert second['score'] == 300 and second['lines'] == 2
     assert abs(second['player'][1] - began['player'][1] - 1) < 1e-5
     finished = animation_step(page, 57)
     assert finished['state'] == 'playing' and finished['clear_animation']['phase'] == 'none'
-    assert finished['score'] == 200 and finished['lines'] == 2 and not finished['visible_crates']
+    assert finished['score'] == 300 and finished['lines'] == 2 and not finished['visible_crates']
     assert abs(finished['player'][1] - began['player'][1] - 2) < 1e-5
     assert not finished['profile']['matches']
     return {name: snapshot['clear_animation']['elapsed'] for name, snapshot in
@@ -1488,7 +1477,7 @@ def loss_animation_check(page, dimensions, shots):
     assert 'again' not in hit['buttons'] and 'home' not in hit['buttons']
     crushed, = hit['profile']['matches']
     assert {key:crushed[key] for key in ('reason', 'score', 'lines', 'crates', 'best_combo')} == {
-        'reason':'crushed', 'score':200, 'lines':2, 'crates':20, 'best_combo':2}
+        'reason':'crushed', 'score':300, 'lines':2, 'crates':20, 'best_combo':2}
     assert crushed['duration_ms'] == hit['active_duration_ms']
     assert abs(crushed['duration_ms'] - hit['ticks'] * 1000 / 120) <= .5 + 1e-9
     animation_image(page, dimensions, shots, 'crush-impact')
@@ -1814,10 +1803,12 @@ def use_air_jump(page, touch, shots, *, held=False, capture=False):
         boots_shot(page, 'last-landing', shots)
 
 
-def open_boots_game(browser, dimensions, errors):
+def open_boots_game(browser, dimensions, errors, *, capture_audio=False):
     width, height = dimensions
     context = browser.new_context(viewport={'width':width, 'height':height}, has_touch=True, device_scale_factor=1)
     page = context.new_page()
+    if capture_audio:
+        page.add_init_script(RELEASE_AUDIO_CAPTURE)
     page.on('pageerror', lambda value: errors.append(str(value)))
     page.on('requestfailed', lambda request: errors.append(request.url))
     page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
@@ -2409,7 +2400,7 @@ def gloves_board(page, *, facing=1, x=None, gap=0, extra=(), player_x=None):
 def control_touches(page):
     controls = state(page)['controls']
     points = {}
-    for identifier, action in enumerate(('grab', 'jump', 'left', 'right', 'speed', 'watch_cap', 'engineer_goggles', 'slingshot'), 1):
+    for identifier, action in enumerate(('dash', 'grab', 'jump', 'left', 'right', 'speed', 'watch_cap', 'engineer_goggles', 'slingshot'), 1):
         if action in controls:
             x, y = point(page, controls[action])
             points[action] = {'x':x, 'y':y, 'id':identifier}
@@ -3910,6 +3901,82 @@ def release_videos(browser):
 
 
 
+def dynamic_checks(browser, record):
+    errors = []
+    context, page = open_boots_game(browser, (390, 844), errors, capture_audio=record)
+    try:
+        start = state(page)
+        pair = start['ground_items']
+        assert len(pair) == 2 and pair[0]['kind'] != pair[1]['kind']
+        assert all(item['opening'] for item in pair)
+        screenshot(page, 'dynamic-start.png')
+        page.keyboard.down('ArrowLeft')
+        page.wait_for_function('window.stackAttackState.buttons.pickup')
+        page.keyboard.up('ArrowLeft')
+        page.keyboard.press('KeyE')
+        page.wait_for_function('!window.stackAttackState.ground_items.length', timeout=3000)
+        for width, height in ((320, 568), (390, 844), (844, 390), (768, 1004), (360, 360)):
+            page.set_viewport_size({'width':width, 'height':height})
+            page.wait_for_timeout(300)
+            before = release_board(page, 'input')
+            check_touch_control_layout(before)
+            screenshot(page, f'dynamic-controls-{width}.png')
+            with control_touches(page) as dispatch:
+                dispatch('touchStart', 'right', 'dash', 'jump', 'watch_cap', 'slingshot')
+                moving = animation_step(page, 16)
+                assert moving['dash_remaining'] > 0 and moving['release']['watch_cap_active'], moving
+                assert moving['player'][0] > before['player'][0] + .7
+                assert moving['player'][1] < before['player'][1] and moving['release']['slingshot_charges'] == 4
+                dispatch('touchCancel')
+            assert animation_step(page, 1)['dash_cooldown'] > 0
+        page.set_viewport_size({'width':640, 'height':840})
+        page.wait_for_timeout(300)
+        release_board(page, 'dash')
+        page.keyboard.down('KeyX')
+        moving = animation_step(page, 8)
+        assert moving['dash_remaining'] > 0
+        screenshot(page, 'dynamic-dash.png')
+        pushed = animation_step(page, 180)
+        page.keyboard.up('KeyX')
+        assert [c['x'] for c in pushed['visible_crates']] == [5, 6]
+        assert pushed['strong_arms_charges'] == 2 and pushed['dash_cooldown'] == 0
+        release_board(page, 'tools')
+        screenshot(page, 'dynamic-tools.png')
+        page.keyboard.press('KeyG')
+        opened = animation_step(page, 60)
+        assert [i['kind'] for i in opened['ground_items']] == ['helmet', 'boots']
+        page.keyboard.press('KeyE')
+        picked = animation_step(page, 1)
+        assert not picked['ground_items'] and picked['helmet_charges'] == 5
+        release_board(page, 'spring')
+        bounced = animation_step(page, 70)
+        assert bounced['player_velocity'][1] < 0 and not bounced['visible_crates'][0]['special']
+        release_board(page, 'recharge')
+        charged = animation_step(page, 20)
+        assert charged['dash_cooldown'] == 0 and charged['boots_charges'] == 5
+        screenshot(page, 'dynamic-recharge.png')
+        assert animation_step(page, 110)['score'] == 300
+        release_board(page, 'flywheels')
+        guarded = animation_step(page, 132)
+        assert not any(c['x'] == 4 for c in guarded['visible_crates'])
+        loaded = animation_step(page, 130)
+        assert any(c['x'] == 5 and c['y'] == 10 for c in loaded['visible_crates'])
+        if record:
+            for case, key in [('flywheels',None), ('dash','KeyX'), ('spring',None), ('tools','KeyG'), ('recharge',None)]:
+                begin_release_clip(page, case)
+                if key:
+                    page.keyboard.press(key)
+                page.wait_for_timeout(950)
+                if case == 'tools':
+                    page.keyboard.press('KeyE')
+                page.wait_for_timeout(950)
+                finish_release_clip(page, 'dynamic-' + case)
+        assert not errors, errors
+        print('DYNAMIC_PASS: choice, dash, recoil, spring, tools, overload and multi-touch', flush=True)
+    finally:
+        context.close()
+
+
 try:
     with sync_playwright() as p:
         browser_options = {}
@@ -3919,10 +3986,20 @@ try:
             browser_options["channel"] = "chrome"
         else:
             browser_options["executable_path"] = "/usr/bin/chromium"
+        renderer = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+        renderer_name = 'SwiftShader'
+        if (args.dynamic_only and sys.platform == 'darwin') or os.environ.get('STACK_WEB_GPU') == '1':
+            # Capture sub-second movements at native speed on Mac.
+            renderer = ['--enable-gpu']
+            renderer_name = 'Chrome default GPU'
         browser = p.chromium.launch(**browser_options,
-            headless=True, args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
-                                 '--autoplay-policy=no-user-gesture-required'])
+            headless=True, args=[*renderer, '--autoplay-policy=no-user-gesture-required'])
         full_check = not any(vars(args).values())
+        if full_check or args.dynamic_only:
+            dynamic_checks(browser, args.dynamic_only)
+        if args.dynamic_only:
+            browser.close()
+            raise SystemExit(0)
         if full_check or args.locales_only:
             locale_checks(browser)
         if args.locales_only:
@@ -3948,7 +4025,7 @@ try:
             print('RELEASE', json.dumps(release), flush=True)
         if args.release_only:
             source = json.loads((BUILD/'web/build-source.json').read_text())
-            report = {'status':'PASS', 'browser':browser.version, 'renderer':'SwiftShader',
+            report = {'status':'PASS', 'browser':browser.version, 'renderer':renderer_name,
                       'checks':release, 'commit':source['commit'], 'source_clean':source['source_clean'],
                       'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest()}
             assert report['pck_sha256'] == source['files']['index.pck']
@@ -3975,7 +4052,7 @@ try:
         if bonuses:
             print('BONUSES', json.dumps(bonuses), flush=True)
         if args.bonuses_only:
-            (BUILD/'bonuses-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':'SwiftShader',
+            (BUILD/'bonuses-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':renderer_name,
                 'checks':bonuses,'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest()},indent=2)+'\n')
             browser.close()
             raise SystemExit(0)
@@ -3991,7 +4068,7 @@ try:
         if mallet:
             print('MALLET', json.dumps(mallet), flush=True)
         if args.mallet_only:
-            (BUILD/'mallet-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':'SwiftShader',
+            (BUILD/'mallet-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':renderer_name,
                 'checks':mallet,'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest()},indent=2)+'\n')
             browser.close()
             raise SystemExit(0)
@@ -3999,7 +4076,7 @@ try:
         if helmet:
             print('HELMET', json.dumps(helmet), flush=True)
         if args.helmet_only:
-            (BUILD/'helmet-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':'SwiftShader',
+            (BUILD/'helmet-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':renderer_name,
                 'checks':helmet,'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest()},indent=2)+'\n')
             browser.close()
             raise SystemExit(0)
@@ -4007,7 +4084,7 @@ try:
         if boots:
             print('BOOTS', json.dumps(boots), flush=True)
         if args.boots_only:
-            (BUILD/'boots-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':'SwiftShader',
+            (BUILD/'boots-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':renderer_name,
                 'checks':boots,'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest()},indent=2)+'\n')
             browser.close()
             raise SystemExit(0)
@@ -4015,7 +4092,7 @@ try:
         if gloves:
             print('GLOVES', json.dumps(gloves), flush=True)
         if args.gloves_only:
-            (BUILD/'gloves-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':'SwiftShader',
+            (BUILD/'gloves-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':renderer_name,
                 'checks':gloves,'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest()},indent=2)+'\n')
             browser.close()
             raise SystemExit(0)
@@ -4023,13 +4100,13 @@ try:
         if keyboard:
             print('KEYBOARD', json.dumps(keyboard), flush=True)
         if args.keyboard_only:
-            (BUILD/'keyboard-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':'SwiftShader',
+            (BUILD/'keyboard-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':renderer_name,
                 'checks':keyboard,'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest()},indent=2)+'\n')
             browser.close()
             raise SystemExit(0)
         animations = animation_checks(browser) if args.animations_only or full_check else []
         if args.animations_only:
-            (BUILD/'animation-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':'SwiftShader',
+            (BUILD/'animation-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':renderer_name,
                 'checks':animations,'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest()},indent=2)+'\n')
             browser.close()
             raise SystemExit(0)
@@ -4037,7 +4114,7 @@ try:
         if cranes:
             print('CRANES', json.dumps(cranes), flush=True)
         if args.cranes_only:
-            (BUILD/'crane-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':'SwiftShader',
+            (BUILD/'crane-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':renderer_name,
                 'checks':cranes,'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest()},indent=2)+'\n')
             browser.close()
             raise SystemExit(0)
@@ -4047,20 +4124,20 @@ try:
                           'legacy_profile':statistics_legacy_profile(browser)}
             print('STATISTICS', json.dumps(statistics), flush=True)
         if args.statistics_only:
-            (BUILD/'statistics-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':'SwiftShader',
+            (BUILD/'statistics-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':renderer_name,
                 'checks':statistics,'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest()},indent=2)+'\n')
             browser.close()
             raise SystemExit(0)
         if args.workshop_only:
             crates = wooden_crates(browser)
             checks = workshop_screens(browser)
-            (BUILD/'workshop-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':'SwiftShader','checks':checks,'wooden_crates':crates,
+            (BUILD/'workshop-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':renderer_name,'checks':checks,'wooden_crates':crates,
                 'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest()},indent=2)+'\n')
             browser.close()
             raise SystemExit(0)
         results_over = game_over_screens(browser) if args.game_over_only or not (args.ui_only or args.sprites_only) else []
         if args.game_over_only:
-            (BUILD/'game-over-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':'SwiftShader',
+            (BUILD/'game-over-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':renderer_name,
                 'checks':results_over,'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest()},indent=2)+'\n')
             browser.close()
             raise SystemExit(0)
@@ -4073,7 +4150,7 @@ try:
             raise SystemExit(0)
         sprites = sprite_poses(browser)
         if args.sprites_only:
-            (BUILD/'sprite-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':'SwiftShader',
+            (BUILD/'sprite-check.json').write_text(json.dumps({'status':'PASS','browser':browser.version,'renderer':renderer_name,
                 'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest(),'checks':sprites},indent=2)+'\n')
             browser.close()
             raise SystemExit(0)
@@ -4148,12 +4225,12 @@ try:
             wait_screen(page, 'playing')
             assert state(page)['session'] == before_restart + 1 and state(page)['score'] == 0
             scenario(page, 'chain')
-            page.wait_for_function('window.stackAttackState.score === 200 && window.stackAttackState.state === "playing"', timeout=15000)
+            page.wait_for_function('window.stackAttackState.score === 300 && window.stackAttackState.state === "playing"', timeout=15000)
             scenario(page, 'showcase')
             game_shot = screenshot(page, f'game-{other[0]}x{other[1]}.png')
             scenario(page, 'crush')
             wait_screen(page, 'over')
-            assert state(page)['profile']['matches'][0]['score'] == 200
+            assert state(page)['profile']['matches'][0]['score'] == 300
             previous_session = state(page)['session']
             button(page, 'again', touch)
             wait_screen(page, 'playing')
@@ -4164,8 +4241,8 @@ try:
             wait_screen(page, 'menu')
             button(page, 'statistics', touch)
             wait_screen(page, 'statistics')
-            assert [match['score'] for match in state(page)['profile']['matches']] == [0, 200]
-            assert state(page)['profile']['statistics']['best_score'] == 200
+            assert [match['score'] for match in state(page)['profile']['matches']] == [0, 300]
+            assert state(page)['profile']['statistics']['best_score'] == 300
             button(page, 'back', touch)
             wait_screen(page, 'menu')
             button(page, 'play', touch)
@@ -4208,8 +4285,8 @@ try:
             wait_screen(page, 'menu')
             saved = state(page)['profile']
             assert abs(saved['music']-.2)<.001 and abs(saved['effects']-.3)<.001, saved
-            assert [match['score'] for match in saved['matches']] == [0, 200], saved
-            assert saved['statistics']['best_score'] == 200, saved
+            assert [match['score'] for match in saved['matches']] == [0, 300], saved
+            assert saved['statistics']['best_score'] == 300, saved
             assert not errors, errors
             assert not failed, failed
             assert not console_errors, console_errors
@@ -4223,7 +4300,7 @@ try:
             results.append(result)
             print(json.dumps(result), flush=True)
             context.close()
-        report = {'status':'PASS','browser':browser.version,'renderer':'SwiftShader', 'release':release, 'ground':ground, 'bonuses':bonuses, 'mallet':mallet, 'helmet':helmet, 'boots':boots, 'gloves':gloves, 'keyboard':keyboard, 'animations':animations, 'cranes':cranes, 'statistics':statistics, 'wooden_crates':crates,'workshop':workshop,'menu_layouts':menus, 'sprite_poses':sprites, 'ui_batch':ui_batch, 'game_over':results_over,'button_styles':button_styles,
+        report = {'status':'PASS','browser':browser.version,'renderer':renderer_name, 'release':release, 'ground':ground, 'bonuses':bonuses, 'mallet':mallet, 'helmet':helmet, 'boots':boots, 'gloves':gloves, 'keyboard':keyboard, 'animations':animations, 'cranes':cranes, 'statistics':statistics, 'wooden_crates':crates,'workshop':workshop,'menu_layouts':menus, 'sprite_poses':sprites, 'ui_batch':ui_batch, 'game_over':results_over,'button_styles':button_styles,
                   'pck_sha256':hashlib.sha256((BUILD/'web/index.pck').read_bytes()).hexdigest(),
                   'page_errors':all_errors,'failed_requests':all_failed_requests,'checks':results}
         (BUILD/'web-check.json').write_text(json.dumps(report,indent=2)+'\n')

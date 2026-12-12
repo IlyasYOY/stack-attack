@@ -25,6 +25,7 @@ var _watch_wait := 0.0
 var _shot_wait := 0.0
 var _goggles_pressed := false
 var _shot_pressed := false
+var _dash_pressed := false
 
 
 func _init(settings: StackTuning, seed_value: int = 7481) -> void:
@@ -61,9 +62,10 @@ func advance(delta: float) -> void:
 			continue
 		_goggles_pressed = false
 		_shot_pressed = false
+		_dash_pressed = false
 		var jump := _input_step()
 		model.advance(StackSimulation.STEP, axis, jump, false, false, {
-			"watch_held": _watch_hold > 0.0, "goggles_pressed": _goggles_pressed,
+			"dash_pressed": _dash_pressed, "watch_held": _watch_hold > 0.0, "goggles_pressed": _goggles_pressed,
 			"slingshot_pressed": _shot_pressed})
 		for event in model.events:
 			events.append(event.duplicate())
@@ -108,6 +110,8 @@ func _input_step() -> bool:
 			axis = -1.0 if left_cost < right_cost else 1.0
 			_retreat_axis = axis
 			_retreat = 0.23
+			var target := model.player.x + axis * tuning.dash_distance
+			_dash_pressed = model.dash_ready() and _exit_cost(target, falls) < tuning.dash_distance + 0.1 and not _trap_ahead(center)
 			if model.watch_cap_time > 0.0 and _watch_wait <= 0.0:
 				_watch_hold = 0.66
 				_watch_wait = 1.4
@@ -143,6 +147,7 @@ func _input_step() -> bool:
 			var in_reach := absf(dx) < 0.18
 			if in_reach and absf(model.player.y + tuning.player_height - float(push.bottom)) < 0.55:
 				axis = float(push.side)
+				_dash_pressed = model.dash_ready()
 				# A short nudge starts the normal one-cell slide. Step clear
 				# before the crate above a displaced base loses support.
 				_retreat_axis = -axis

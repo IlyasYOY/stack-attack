@@ -14,6 +14,7 @@ static func _empty() -> StackSimulation:
 	var game := StackSimulation.new()
 	game.cranes_enabled = false
 	game.crates.clear()
+	game.ground_items.clear()
 	game.player.x = 4.25
 	game._loot_rng.seed = 14
 	return game

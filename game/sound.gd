@@ -8,6 +8,7 @@ var slide_player: AudioStreamPlayer
 var effects_players: Array[AudioStreamPlayer] = []
 var unlocked := false
 var sounds := {}
+var _next_pitch := 1.0
 var _slide_gain := 0.0
 
 
@@ -29,7 +30,7 @@ func setup(settings: StackProfile) -> void:
 		player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 		add_child(player)
 		effects_players.append(player)
-	for name in ["click", "jump", "land", "line", "over", "crush", "helmet_hit", "helmet_break",
+	for name in ["dash", "tools", "bounce", "recharge", "click", "jump", "land", "line", "over", "crush", "helmet_hit", "helmet_break",
 		"gloves_tear", "mallet_swing", "mallet_hit", "mallet_break",
 		"spring_jump", "spring_jump_auto", "lamp_reveal", "lamp_break",
 		"watch_start", "watch_end", "watch_break", "trap_warning", "trap_open", "trap_caught",
@@ -57,6 +58,12 @@ func apply_volumes() -> void:
 	AudioServer.set_bus_mute(AudioServer.get_bus_index("Effects"), profile.effects <= 0.0)
 
 
+func line(chain: int, haptics := true) -> void:
+	_next_pitch = pow(2.0, mini(chain - 1, 5) * 2.0 / 12.0)
+	effect("line", haptics)
+	_next_pitch = 1.0
+
+
 func effect(name: String, haptics: bool = true) -> void:
 	if not sounds.has(name) or not unlocked:
 		return
@@ -77,11 +84,13 @@ func loss(reason: String, haptics: bool = true) -> void:
 func _play_effect(name: String) -> void:
 	for player in effects_players:
 		if not player.playing:
+			player.pitch_scale = _next_pitch
 			player.stream = sounds[name]
 			player.play()
 			return
 	# A fatal impact must still be audible during a busy chain reaction.
 	if name in ["crush", "metal_impact", "trap_caught", "trap_warning", "crane_break", "watch_start"]:
+		effects_players[0].pitch_scale = 1.0
 		effects_players[0].stream = sounds[name]
 		effects_players[0].play()
 

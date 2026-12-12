@@ -220,7 +220,11 @@ def hero_frame(frame, rocket_boots=False, helmet=False, gloves=False):
     image = Image.new('RGBA', (32, 48))
     d = ImageDraw.Draw(image)
     d.rectangle((9, 37, 23, 41), fill=INK)
-    if frame == 'walk':
+    if frame == 'dash':
+        legs = [(4, 38, 13, 42), (18, 38, 25, 45)]
+        shoes = [(1, 41, 10, 44), (21, 44, 30, 47)]
+        rocket_positions = [(0, 30), (19, 34)]
+    elif frame == 'walk':
         legs = [(8, 40, 13, 45), (20, 41, 25, 46)]
         shoes = [(6, 44, 14, 47), (20, 45, 27, 47)]
         rocket_positions = [(3, 34), (17, 34)]
@@ -254,7 +258,12 @@ def hero_frame(frame, rocket_boots=False, helmet=False, gloves=False):
     d.rectangle((15, 37, 17, 38), fill='#705237')
     d.rectangle((6, 26, 9, 35), fill='#ac936d')
     d.rectangle((7, 27, 8, 32), fill='#e2cfa0')
-    if frame not in ('mallet_windup', 'mallet_strike'):
+    if frame == 'dash':
+        d.polygon([(21, 26), (31, 26), (31, 31), (22, 33)], fill=INK)
+        d.rectangle((22, 27, 29, 30), fill='#e9cd90')
+        d.rectangle((27, 26, 30, 29), fill='#ffc992')
+        d.line((4, 31, 9, 28), fill='#fae1a1', width=3)
+    elif frame not in ('mallet_windup', 'mallet_strike'):
         arm = (23, 28, 28, 34) if frame in ('push', 'grab') else (22, 27, 25, 36)
         d.rectangle(arm, fill='#9a825f')
         d.rectangle((arm[0], arm[1], arm[2] - 1, arm[1] + 3), fill='#d4c59f')
@@ -303,6 +312,13 @@ def hero_frame(frame, rocket_boots=False, helmet=False, gloves=False):
         draw_worn_gloves(d, frame)
     return image
 
+
+# A longer stride with a flying back foot, extended arm and a lowered shoulder.
+dash_sheet = Image.new('RGBA', (32, 48 * 8))
+for loadout in range(8):
+    pose = hero_frame('dash', bool(loadout & 1), bool(loadout & 2), bool(loadout & 4))
+    dash_sheet.paste(pose, (0, 48 * loadout))
+dash_sheet.save(ROOT / 'hero_dash.png')
 
 frames = ['idle', 'walk', 'jump', 'push']
 atlas = Image.new('RGBA', (32 * len(frames), 48))

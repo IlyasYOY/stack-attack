@@ -12,6 +12,7 @@ static func run(check: Callable) -> void:
 static func _board() -> StackSimulation:
 	var game := StackSimulation.new(StackTuning.new(), 512)
 	game.crates.clear()
+	game.ground_items.clear()
 	game.player = Vector2(1.5, game.tuning.rows - game.tuning.player_height)
 	for crane in game.cranes:
 		crane.release_column = -1
