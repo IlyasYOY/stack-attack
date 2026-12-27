@@ -42,7 +42,11 @@ A wooden crate breaks if it falls on dropped equipment or is pushed into it from
 - **Engineer’s goggles** occupy the head slot. Press F or the goggles button to dismantle the nearest trap within one cell of your feet, including a folded trap. The goggles have three charges. Without a target you keep the charge. The goggles offer no protection against hits or triggering a trap.
 - **Slingshot.** Each separate press of G or the slingshot button fires one of five pebbles from this hand-slot item. It targets a random visible repair mechanic first, including one riding a claw. Otherwise it targets a random visible working claw. Without a target you keep the pebble. The trajectory is visible from your hands to the selected target.
 
-The field keeps its size and centerline in the menu, during a game and on the results screen. On a phone the equipment strip sits below the field, with head, hand and feet slots from left to right and a small animated character on the right. On a wide screen the gear sits to the right of the field, aligned with the corresponding body parts. A round swap button appears beside the slot for a found item, showing its image and remaining charges. Head, hand and feet slots stay visible when paused. A new run starts with empty slots and two linked trays. The menu runs a separate demo that picks up equipment normally.
+The field keeps its size and centerline in the menu, during a game and on the results screen. Tall windows put the equipment strip below the field. Wide windows put the gear to the right of the field, aligned with the corresponding body parts. In both layouts a round swap button appears beside the slot for a found item, showing its image and remaining charges.
+
+Near-square windows on Android and Web use the side margins when doing so makes the field larger and leaves enough room for every action. The score and pickup prompt sit on the left. Pause, the character and the three equipment slots sit on the right. The 48 × 48 movement, dash and jump buttons stay in place as up to three equipment actions appear between them. Resizing the window recalculates the layout and releases held actions.
+
+Head, hand and feet slots stay visible when paused. A new run starts with empty slots and two linked trays. The menu runs a separate demo that picks up equipment normally.
 
 ## Traps, iron crates and repairs
 

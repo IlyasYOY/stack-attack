@@ -212,3 +212,5 @@ After each discussion, update the relevant section and its status and briefly re
 - **November 19, 2026.** We agreed on two concept sheets and a workshop release with iron crates, a trap, expanded equipment and independent repairs for the two claws. Acceptance of this release requires a published Web build, verification of real controls in both orientations, a revision check of the public site and footage of the mechanics from the Web export. The APK continues to build as usual in GitHub Actions.
 
 - **December 13, 2026.** The local dynamic shift playtest adds a dash, varied deliveries, linked pickups, spring and tool crates, escalating chains and run-specific flywheels. See [current rules](prototype.md). Player review is pending.
+
+- **December 27, 2026.** On an unfolded Fold, the equipment strip left the field just 28% of the screen width. Ilya chose a larger centered field with score and pickup on the left, pause and equipment on the right, and bottom buttons about 20% smaller. Use this layout for similarly proportioned Android and Web windows in either orientation. See [current controls](prototype.md).

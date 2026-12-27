@@ -22,6 +22,7 @@ var wake_emulated_mouse := false
 var buttons := {}
 var sliders := {}
 var panel: PanelContainer
+var score_plate: Panel
 var score_label: Label
 var keyboard_input := false
 var pickup_button: Button
@@ -180,6 +181,7 @@ func _clear_ui() -> void:
 	buttons.clear()
 	sliders.clear()
 	panel = null
+	score_plate = null
 	score_label = null
 	gear_counts.clear()
 
@@ -215,7 +217,7 @@ func _show_screen(value: String, focus_name := "") -> void:
 	var content := _make_panel()
 	match screen:
 		"menu":
-			_heading(content, "Stack Attack", 32)
+			_heading(content, "Stack Attack", 21 if world.side_hud else 32)
 			_button(content, tr("Play"), "play", _start_game)
 			_button(content, tr("Statistics"), "statistics", _open_statistics)
 			_button(content, tr("Settings"), "settings", func(): _show_screen("settings"))
@@ -486,19 +488,15 @@ func _vibration_option(parent: Control) -> void:
 	buttons["vibration"] = vibration
 
 func _build_hud() -> void:
-	var plate := Panel.new()
-	plate.position = Vector2(14, 10)
-	plate.size = Vector2(124, 46)
-	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	plate.add_theme_stylebox_override("panel", theme.get_stylebox("normal", "Button"))
-	ui.add_child(plate)
-	plate.draw.connect(_workshop_trim.bind(plate))
+	score_plate = Panel.new()
+	score_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	score_plate.add_theme_stylebox_override("panel", theme.get_stylebox("normal", "Button"))
+	ui.add_child(score_plate)
+	score_plate.draw.connect(_workshop_trim.bind(score_plate))
 	score_label = Label.new()
-	score_label.position = Vector2(24, 14)
-	score_label.size = Vector2(104, 36)
 	score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	score_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	score_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_update_hud_score()
 	ui.add_child(score_label)
 	if screen == "playing":
 		pickup_button = EQUIPMENT_VIEW.build_swap(ui, func():
@@ -517,9 +515,18 @@ func _build_hud() -> void:
 	pause.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pause.expand_icon = true
 	pause.focus_mode = Control.FOCUS_NONE
-	pause.size = Vector2(48, 48)
 	pause.custom_minimum_size.y = 48
-	pause.position = Vector2(size.x - 66, 10)
+	_layout_hud()
+
+
+func _layout_hud() -> void:
+	score_plate.position = world.score_rect.position
+	score_plate.size = world.score_rect.size
+	buttons.pause.position = world.pause_rect.position
+	buttons.pause.size = world.pause_rect.size
+	_update_hud_score(true)
+	if screen == "playing":
+		found_label.add_theme_font_size_override("font_size", 10 if world.side_hud else 14)
 
 
 func _pick_up() -> void:
@@ -541,7 +548,11 @@ func _update_pickup() -> void:
 	var show_key := world.keyboard_hints and model.can_pick_up_item(item)
 	EQUIPMENT_VIEW.set_action_key(pickup_button, "E" if show_key else "")
 	var body := world.equipment_body
-	if world.equipment_strip.has_area():
+	if world.side_hud:
+		pickup_button.position = world.pickup_rect.position
+		found_label.position = world.pickup_name_rect.position
+		found_label.size = world.pickup_name_rect.size
+	elif world.equipment_strip.has_area():
 		var slot := world.strip_slot(kind)
 		pickup_button.position = Vector2(slot.end.x - StackWorldView.SWAP_SIZE, slot.position.y).round()
 		found_label.position = world.equipment_strip.position + Vector2(4, StackWorldView.SWAP_SIZE + 3)
@@ -563,16 +574,19 @@ func _update_pickup() -> void:
 	pickup_button.accessibility_name = pickup_button.tooltip_text
 
 
-func _update_hud_score() -> void:
+func _update_hud_score(force := false) -> void:
 	var value := "%06d" % model.score
-	if score_label.text == value:
+	if not force and score_label.text == value:
 		return
 	score_label.text = value
 	score_label.accessibility_name = tr("Score: %d") % model.score
-	var font_size := 25
-	while font_size > 12 and theme.default_font.get_string_size(score_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > 100:
+	var bounds := world.score_rect.grow_individual(-4, -3, -4, -3) if world.side_hud else world.score_rect.grow_individual(-10, -4, -10, -6)
+	var font_size := 18 if world.side_hud else 25
+	while font_size > 8 and theme.default_font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > bounds.size.x:
 		font_size -= 1
 	score_label.add_theme_font_size_override("font_size", font_size)
+	score_label.position = bounds.position
+	score_label.size = bounds.size
 
 
 func _start_game() -> void:
@@ -628,7 +642,7 @@ func _resize() -> void:
 		EQUIPMENT_VIEW.update_hud(gear_counts, world)
 		_update_pickup()
 	if buttons.has("pause"):
-		buttons.pause.position = Vector2(size.x - 66, 10)
+		_layout_hud()
 
 
 func _release_controls() -> void:
@@ -1272,6 +1286,7 @@ func _publish_qa() -> void:
 		"player_size": [TUNING.player_width, TUNING.player_height],
 		"facing": model.facing, "hero_pose": qa_hero_pose, "hero_frame": world.hero_frame(),
 		"equipment_body": [body.position.x, body.position.y, body.size.x, body.size.y],
+		"side_layout": world.side_hud,
 		"columns": model.tuning.columns, "rows": model.tuning.rows, "crates": model.crates.size(), "first_crate_x": model.crates[0].x if not model.crates.is_empty() else -1,
 		"layout": "landscape" if size.x > size.y else "portrait", "viewport": [size.x, size.y],
 		"field": [world.field.position.x, world.field.position.y, world.field.size.x, world.field.size.y], "visible_crates": visible_crates,
