@@ -6,6 +6,8 @@
 | Cyrillic and Latin bitmap font | [generate_font.py](../scripts/generate_font.py) | The script defines the glyph matrices and uses them to produce the atlas and the `workshop_font.fnt` descriptor. |
 | Music and sound effects | [generate_audio.py](../scripts/generate_audio.py) | Procedural synthesis reproduces all 40 WAV files including dash, bounce, tools and recharge in this version byte for byte. |
 | Game icon | [icon.svg](../art/icon.svg) | The repository includes the vector source. The [art brief](workshop-visual.md) identifies the icon as original work. |
+| Boot splash | [boot_splash.png](../art/boot_splash.png) | Render `icon.svg` at 320 × 320 and center it on a transparent 1024 × 1024 canvas. The padding keeps the crate clear of the Web progress bar in both orientations. |
+| Android system splash | [android_splash.png](../art/android_splash.png) | Render `icon.svg` at 344 × 344 and center it on a transparent 512 × 512 canvas. The crate fits inside Android’s circular mask. |
 
 ## Eight additional project PNGs
 

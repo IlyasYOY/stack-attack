@@ -20,6 +20,7 @@ from PIL import Image, ImageChops, ImageStat
 
 parser = argparse.ArgumentParser(description=__doc__)
 group = parser.add_mutually_exclusive_group()
+group.add_argument('--splash-only', action='store_true', help='Check the loading screen and transition to the menu')
 group.add_argument('--workshop-only', action='store_true', help='Capture and validate the workshop visual slice')
 group.add_argument('--sprites-only', action='store_true', help='Run only frozen-pose rendered sprite regressions')
 group.add_argument('--demo-only', action='store_true', help='Check and record the menu demo in Chromium')
@@ -187,6 +188,31 @@ def screenshot(page, name):
     path = SHOTS / name
     page.screenshot(path=str(path))
     return str(path.relative_to(ROOT))
+
+
+def splash_checks(browser):
+    # Hold the engine download so the loader stays visible even on localhost.
+    with Image.open(ROOT / 'art/boot_splash.png') as source, Image.open(BUILD / 'web/index.png') as exported:
+        # Ignore hidden RGB and tolerate one level of rounding on translucent edges.
+        assert exported.size == source.size
+        diff = ImageChops.difference(source.convert('RGBa'), exported.convert('RGBa'))
+        assert max(high for _, high in diff.getextrema()) <= 1, 'Unexpected Web splash image'
+    for width, height in WEB_LAYOUT_VIEWPORTS[:2]:
+        with browser.new_context(viewport={'width': width, 'height': height}) as context:
+            page = context.new_page()
+            pending = []
+            page.route('**/index.wasm', lambda route: pending.append(route))
+            page.goto(URL, wait_until='domcontentloaded')
+            page.locator('#status-progress').wait_for(state='visible')
+            splash = page.locator('#status-splash')
+            splash.wait_for(state='visible')
+            splash.evaluate('image => image.decode()')
+            assert splash.get_attribute('src') == 'index.png'
+            screenshot(page, f'splash-{width}x{height}.png')
+            assert len(pending) == 1, 'Expected one pending engine download'
+            pending[0].continue_()
+            wait_screen(page, 'menu')
+            assert page.locator('#status').is_hidden()
 
 
 def rms(page):
@@ -3995,6 +4021,12 @@ try:
         browser = p.chromium.launch(**browser_options,
             headless=True, args=[*renderer, '--autoplay-policy=no-user-gesture-required'])
         full_check = not any(vars(args).values())
+        if args.splash_only or full_check:
+            splash_checks(browser)
+            print('SPLASH_PASS: portrait and landscape loader, progress bar and menu', flush=True)
+        if args.splash_only:
+            browser.close()
+            raise SystemExit(0)
         if full_check or args.dynamic_only:
             dynamic_checks(browser, args.dynamic_only)
         if args.dynamic_only:
