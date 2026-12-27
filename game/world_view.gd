@@ -19,6 +19,11 @@ var caption_life := 0.0
 var keyboard_hints := false
 var equipment_body := Rect2()
 var equipment_strip := Rect2()
+var side_hud := false
+var score_rect := Rect2()
+var pause_rect := Rect2()
+var pickup_rect := Rect2()
+var pickup_name_rect := Rect2()
 var crush_progress := -1.0
 var boots_exhaust_life := 0.0
 var helmet_impacts: Array[Dictionary] = []
@@ -89,6 +94,10 @@ const BADGE_HEIGHT := 26.0
 const KEYCAP_HEIGHT := 14.0
 const STRIP_HEIGHT := 76.0
 const SWAP_SIZE := 48.0
+const SIDE_PANEL_WIDTH := 64.0
+const ACTION_SIZE := 48.0
+const ACTION_GAP := 2.0
+const BADGE_PITCH := BADGE_HEIGHT + KEYCAP_HEIGHT + 4
 const GRAB_ICONS: Texture2D = preload("res://art/glove_controls.png")
 const GRAB_ICON_SIZE := Vector2(32, 32)
 const INK := Color("102733")
@@ -190,19 +199,23 @@ func _layout() -> void:
 		clearance = 8
 	var available_h := bottom - frame - clearance - 8 - lower_reserve
 	cell = floorf(minf(available_w / model.tuning.columns, available_h / rows_with_crane))
-	var world_size := Vector2(model.tuning.columns, model.tuning.rows) * cell
-	var left := floorf((size.x - world_size.x) * 0.5)
+	# Compare against the normal layout before moving the HUD into the side margins.
+	side_hud = false
+	score_rect = Rect2(14, 10, 124, 46)
+	pause_rect = Rect2(size.x - 66, 10, 48, 48)
+	if maxf(size.x, size.y) <= 1.5 * minf(size.x, size.y):
+		side_hud = _try_side_hud(rows_with_crane, frame, head_action, hand_action)
+	if side_hud:
+		return
 	var rail_y := clearance + floorf((available_h - rows_with_crane * cell) * 0.5)
-	var scale_to_view := cell / PIXELS_PER_CELL
-	var top := rail_y - CRANE_TOP * scale_to_view
-	field = Rect2(Vector2(left, top), world_size)
+	_place_field(rail_y)
 	if strip_below:
 		var width := minf(size.x - 16, 400)
 		equipment_strip = Rect2(floorf((size.x - width) * 0.5), ceilf(field.end.y + frame + 6), width, STRIP_HEIGHT)
 		equipment_body = Rect2(equipment_strip.end.x - 40, equipment_strip.get_center().y - 24, 32, 48)
 	else:
 		equipment_strip = Rect2()
-		var body_width := clampf(floorf(world_size.y / 6.0), 32, 64)
+		var body_width := clampf(floorf(field.size.y / 6.0), 32, 64)
 		var body_size := Vector2(body_width, body_width * 1.5)
 		equipment_body = Rect2(Vector2(field.end.x + frame + BADGE_WIDTH + 4,
 			clampf(field.get_center().y - body_size.y * 0.5, HUD_CLEARANCE_Y + 8, bottom - body_size.y - 55)).round(), body_size)
@@ -213,7 +226,66 @@ func _layout() -> void:
 		var lift := clampf(_touch_bottom_margin(margin) - margin, 0.0, maxf(0.0, bottom - hud_bottom - 2.0))
 		for action in controls:
 			controls[action].position.y -= lift
-	_layout_rail(left, top, world_size, scale_to_view)
+
+
+func _safe_window() -> Rect2:
+	var window := Rect2(Vector2.ZERO, size)
+	if not OS.has_feature("android"):
+		return window
+	var safe := DisplayServer.get_display_safe_area()
+	var pixels := Vector2(DisplayServer.window_get_size())
+	if not safe.has_area() or pixels.x <= 0 or pixels.y <= 0:
+		return window
+	var scale_to_view := size / pixels
+	return window.intersection(Rect2(Vector2(safe.position) * scale_to_view, Vector2(safe.size) * scale_to_view))
+
+
+func _try_side_hud(rows_with_crane: float, frame: float, head: String, hand: String) -> bool:
+	var safe := _safe_window()
+	# Reserve all seven slots even when no gear is equipped. The four primary
+	# actions must stay under the same fingers throughout a shift.
+	var row_width := 7 * ACTION_SIZE + 6 * ACTION_GAP
+	var edge := ceilf(maxf(safe.position.x, size.x - safe.end.x))
+	var usable_width := size.x - 2 * edge
+	if usable_width < row_width:
+		return false
+	var touch := OS.has_feature("android") or (OS.has_feature("web") and DisplayServer.is_touchscreen_available())
+	var bottom_margin := maxf(TOUCH_BOTTOM_MARGIN, size.y - safe.end.y + 6) if touch else 12.0
+	var row_y := size.y - bottom_margin - ACTION_SIZE
+	var rail_top := ceilf(safe.position.y) + 8
+	var height := row_y - frame - 8 - rail_top
+	var width := usable_width - 2 * (frame + SIDE_PANEL_WIDTH)
+	var candidate := floorf(minf(width / model.tuning.columns, height / rows_with_crane))
+	# Reserve keycap space even in touch mode so switching input cannot move the badges.
+	var portrait_y := rail_top + 2 + pause_rect.size.y + 14
+	var badges_bottom := portrait_y + 48 + 11 + 3 * BADGE_PITCH
+	if candidate <= cell or row_y < badges_bottom:
+		return false
+
+	cell = candidate
+	_place_field(rail_top + floorf((height - rows_with_crane * cell) * 0.5))
+	equipment_strip = Rect2()
+	var column := minf(112, field.position.x - frame - edge)
+	var center := edge + floorf(column * 0.5)
+	var right := floorf(size.x - center)
+	score_rect = Rect2(edge + 2, rail_top + 2, column - 4, 34)
+	pause_rect = Rect2(right - 24, rail_top + 2, 48, 48)
+	equipment_body = Rect2(right - 16, portrait_y, 32, 48)
+	pickup_rect = Rect2(center - SWAP_SIZE * 0.5, row_y - 110, SWAP_SIZE, SWAP_SIZE)
+	pickup_name_rect = Rect2(edge + 2, pickup_rect.end.y + 3, column - 4, 55)
+
+	var margin := edge + minf(12, floorf((usable_width - row_width) * 0.5))
+	var step := ACTION_SIZE + ACTION_GAP
+	var mid := floorf((size.x - ACTION_SIZE) * 0.5)
+	var last := floorf(size.x - margin - ACTION_SIZE)
+	var positions := {"left": margin, "right": margin + step, "dash": last - step, "jump": last,
+		"speed": mid}
+	positions[head] = mid - step
+	positions[hand] = mid + step
+	for action in controls:
+		controls[action] = Rect2(positions[action], row_y, ACTION_SIZE, ACTION_SIZE)
+	return true
+
 
 func _touch_bottom_margin(margin: float) -> float:
 	if OS.has_feature("android"):
@@ -225,9 +297,14 @@ func _touch_bottom_margin(margin: float) -> float:
 			return maxf(TOUCH_BOTTOM_MARGIN, inset + margin)
 	return TOUCH_BOTTOM_MARGIN
 
-func _layout_rail(left: float, top: float, world_size: Vector2, scale_to_view: float) -> void:
+func _place_field(rail_y: float) -> void:
+	var world_size := Vector2(model.tuning.columns, model.tuning.rows) * cell
+	var left := floorf((size.x - world_size.x) * 0.5)
+	var scale_to_view := cell / PIXELS_PER_CELL
+	var top := rail_y - CRANE_TOP * scale_to_view
+	field = Rect2(Vector2(left, top), world_size)
 	var rail_margin := clampf(10.0 * scale_to_view, 0.0, maxf(0.0, left - 3.0))
-	crane_rail = Rect2(Vector2(left - rail_margin, top + CRANE_TOP * scale_to_view),
+	crane_rail = Rect2(Vector2(left - rail_margin, rail_y),
 		Vector2(world_size.x + rail_margin * 2.0, (CRANE_TRACK_Y[1] + 6.0 - CRANE_TOP) * scale_to_view))
 	queue_redraw()
 
@@ -236,6 +313,8 @@ static func ground_icon_region(kind: String) -> Rect2:
 
 
 func slot_height(kind: String) -> float:
+	if side_hud:
+		return equipment_body.end.y + 24 + _slot_index(kind) * BADGE_PITCH
 	var center := equipment_body.position.y + equipment_body.size.y * 0.54
 	var hint_height := KEYCAP_HEIGHT if keyboard_hints else 0.0
 	center -= hint_height * 0.5
@@ -247,18 +326,24 @@ func slot_height(kind: String) -> float:
 	return roundf(center)
 
 
-func strip_slot(kind: String) -> Rect2:
-	var index := 1
+func _slot_index(kind: String) -> int:
 	if kind in StackSimulation.SLOTS.head:
-		index = 0
-	elif kind in StackSimulation.SLOTS.feet:
-		index = 2
+		return 0
+	if kind in StackSimulation.SLOTS.feet:
+		return 2
+	return 1
+
+
+func strip_slot(kind: String) -> Rect2:
+	var index := _slot_index(kind)
 	var width := (equipment_body.position.x - equipment_strip.position.x - 12) / 3.0
 	return Rect2(equipment_strip.position + Vector2(4 + index * width, 0 if keyboard_hints else 4),
 		Vector2(width, SWAP_SIZE))
 
 
 func badge_position(kind: String, plate_size: Vector2) -> Vector2:
+	if side_hud:
+		return (Vector2(equipment_body.get_center().x, slot_height(kind)) - plate_size * 0.5).round()
 	if equipment_strip.has_area():
 		var slot := strip_slot(kind)
 		return Vector2(slot.position.x + 1, slot.get_center().y - plate_size.y * 0.5).round()
@@ -480,12 +565,12 @@ func _draw_scenery() -> void:
 				var normal := Vector2.from_angle(angle + (tooth - 0.5) * TAU / 12)
 				var tip := (Vector2(gx, gy) + normal * 32).round()
 				draw_line(tip - normal.orthogonal() * 2, tip + normal.orthogonal() * 2, gleam, 2)
-	var lx := size.x * 0.5
-	var ly := minf(57, crane_rail.position.y - 24)
+	var lx := score_rect.get_center().x if side_hud else size.x * 0.5
+	var ly := score_rect.end.y + 18 if side_hud else minf(57, crane_rail.position.y - 24)
 	var beam := PackedVector2Array([Vector2(lx-17,ly+13),Vector2(lx+17,ly+13),Vector2(lx+61,ly+104),Vector2(lx-61,ly+104)])
 	draw_colored_polygon(beam, Color(0.96,0.69,0.31,0.11))
 	for glow in [28,20,13]: draw_circle(Vector2(lx,ly+13),glow,Color(1.0,0.69,0.29,0.045))
-	draw_line(Vector2(lx,0),Vector2(lx,ly-13),Color("0b202b"),3)
+	draw_line(Vector2(lx,score_rect.end.y if side_hud else 0),Vector2(lx,ly-13),Color("0b202b"),3)
 	draw_rect(Rect2(lx-6,ly-14,12,10),Color("10232c"))
 	draw_colored_polygon(PackedVector2Array([Vector2(lx-8,ly-7),Vector2(lx+8,ly-7),Vector2(lx+21,ly+11),Vector2(lx-21,ly+11)]),Color("0b1f29"))
 	draw_line(Vector2(lx-20,ly+11),Vector2(lx+20,ly+11),GOLD.lerp(RAIL_BLUE, light * 0.55),2)
@@ -1517,14 +1602,18 @@ func _draw_equipment_body() -> void:
 	if equipment_strip.has_area():
 		draw_rect(equipment_strip, Color("132c35"))
 		draw_rect(equipment_strip, Color("567679"), false, 1)
+	if equipment_strip.has_area() or side_hud:
 		for kind in ["helmet", "gloves", "boots"]:
-			var slot := strip_slot(kind)
+			if side_hud and not model.equipped_in_slot(kind).is_empty():
+				continue
 			var well := Rect2(badge_position(kind, Vector2(BADGE_WIDTH, BADGE_HEIGHT)), Vector2(BADGE_WIDTH, BADGE_HEIGHT))
 			draw_rect(well, Color("10232c"))
 			draw_rect(well, Color("39555b"), false, 1)
 			draw_texture_rect_region(GROUND_ATLAS, Rect2(well.get_center() - Vector2(10, 8), Vector2(20, 16)),
 				ground_icon_region(kind), Color(0.55, 0.65, 0.65, 0.7))
-			draw_line(Vector2(slot.end.x, slot.position.y + 8), Vector2(slot.end.x, slot.end.y - 8), Color("334c53"))
+			if equipment_strip.has_area():
+				var slot := strip_slot(kind)
+				draw_line(Vector2(slot.end.x, slot.position.y + 8), Vector2(slot.end.x, slot.end.y - 8), Color("334c53"))
 	var body := equipment_body
 	var plate := body.grow(3)
 	draw_rect(plate, Color("17323e"))

@@ -1807,6 +1807,25 @@ func check_idle_menu(app) -> void:
 		"The next click must reach the GUI with the same background model")
 
 
+func check_side_hud_labels(app) -> void:
+	root.size = Vector2i(360, 410)
+	app.model.score = 100000000
+	app._show_screen("playing")
+	await process_frame
+	check(app.world.side_hud and app.score_plate.get_rect().encloses(app.score_label.get_rect()),
+		"Nine-digit score must stay inside the narrowest compact plate")
+	var locale := TranslationServer.get_locale()
+	for language in ["en", "ru", "es"]:
+		TranslationServer.set_locale(language)
+		for kind in app.EQUIPMENT_VIEW.NAMES:
+			app.found_label.text = TranslationServer.translate(app.EQUIPMENT_VIEW.NAMES[kind])
+			app.found_label.size = app.world.pickup_name_rect.size
+			check(app.found_label.get_minimum_size().y <= app.world.pickup_name_rect.size.y,
+				"Pickup name must fit above controls: %s / %s" % [language, kind])
+	TranslationServer.set_locale(locale)
+	app.model.score = 0
+
+
 func app_flow() -> void:
 	check(ProjectSettings.get_setting("application/config/name") == "Stack Attack · Ночная смена", "Visual changes must preserve the existing user data namespace")
 	var path := "user://test-match-flow-%d.json" % Time.get_ticks_usec()
@@ -1913,14 +1932,28 @@ func app_flow() -> void:
 		await process_frame
 	check(app.model.ticks == paused_ticks, "Pause must freeze the entire simulation")
 	app._show_screen("playing")
+	var side_windows := [Vector2i(1153, 1199), Vector2i(1199, 1153), Vector2i(768, 1004),
+		Vector2i(1004, 768), Vector2i(360, 360), Vector2i(360, 500), Vector2i(499, 360)]
 	for dimensions in [Vector2i(390, 844), Vector2i(844, 390), Vector2i(320, 568), Vector2i(568, 320),
-			Vector2i(344, 882), Vector2i(882, 344), Vector2i(768, 1004), Vector2i(1004, 768), Vector2i(360, 360)]:
+			Vector2i(344, 882), Vector2i(882, 344), Vector2i(360, 510), Vector2i(550, 360)] + side_windows:
+		app.pointers[1] = "left"
 		root.size = dimensions
 		await process_frame
 		await process_frame
+		check(app.pointers.is_empty(), "Resizing must release held directions")
 		check(app.model.tuning.columns == 10 and app.model.tuning.rows == 11, "Orientation cannot change field dimensions")
 		var stage: Rect2 = app.world.field
 		var strip: Rect2 = app.world.equipment_strip
+		check(app.world.side_hud == (dimensions in side_windows), "Choose HUD from usable space at %s" % dimensions)
+		check(app.score_plate.get_rect() == app.world.score_rect and app.buttons.pause.get_rect() == app.world.pause_rect,
+			"Resize must update the live HUD before any screen transition")
+		if app.world.side_hud:
+			check(stage.size.x >= 180 and not strip.has_area(), "Square screens should use the side space for a bigger field")
+			check(app.world.score_rect.end.x < app.world.crane_rail.position.x
+				and app.world.crane_rail.end.x < app.world.pause_rect.position.x, "The rail must fit between score and pause")
+			check(app.world.equipment_bottom() < app.world.controls.jump.position.y, "All three badges and hints must clear the controls")
+			check(app.world.pickup_rect.end.x < stage.position.x and app.world.pickup_name_rect.end.y < app.world.controls.left.position.y,
+				"The pickup and its name belong above movement on the left")
 		check(absf(stage.get_center().x - app.size.x * 0.5) <= 1, "The board must stay on the center axis")
 		if strip.has_area():
 			check(strip.position.y > stage.end.y and strip.encloses(app.world.equipment_body), "The strip must sit below the board and contain the worker")
@@ -1934,9 +1967,12 @@ func app_flow() -> void:
 				check(absf(app.panel.get_global_rect().get_center().x - stage.get_center().x) <= 1, "The menu and result must share the board axis")
 				check(not strip.has_area() or not strip.intersects(app.panel.get_global_rect()), "Menus must leave every equipment slot visible")
 		for rect in app.world.controls.values():
+			if app.world.side_hud:
+				check(rect.size == Vector2(48, 48), "Side HUD keeps compact touch targets")
 			check(Rect2(Vector2.ZERO, app.size).encloses(rect), "Every touch control must stay inside the viewport")
 			check(not app.world.field.intersects(rect), "Touch controls must not cover the field")
 			check(not strip.has_area() or not strip.intersects(rect), "The equipment strip must leave the touch controls clear")
+	await check_side_hud_labels(app)
 	app._show_screen("settings")
 	check(app.sliders.has("music") and app.sliders.has("effects"), "Music and effects need separate sliders")
 	app._show_screen("statistics")

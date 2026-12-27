@@ -49,6 +49,8 @@ args = parser.parse_args()
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / 'build'
 SHOTS = BUILD / 'screenshots'
+# App window inside the Android system bars, then the same window rotated.
+FOLD_VIEWPORTS = ((1153, 1199), (1199, 1153))
 WEB_LAYOUT_VIEWPORTS = (
     (390, 844), (844, 390), (320, 568), (568, 320), (344, 882), (882, 344),
     (768, 1004), (1004, 768), (360, 360),
@@ -1854,7 +1856,7 @@ def body_slot_checks(page, shots):
     stacks = [[x, 10 - level, 0] for x, height in [(0, 3), (1, 2), (2, 1), (7, 1), (8, 2), (9, 1)]
               for level in range(height)]
     set_bonus_board(page, loadout)
-    for dimensions in [(320, 568), (844, 390), (360, 360)]:
+    for dimensions in [(320, 568), (844, 390), (360, 360), *FOLD_VIEWPORTS]:
         resize_boots_view(page, dimensions)
         for slot, kind in candidates.items():
             snapshot = animation_request(page, 'ground_board', items=[[kind, 4.85, 11, 2]],
@@ -1878,8 +1880,13 @@ def body_slot_checks(page, shots):
             check_boots_rect(snapshot, pickup)
             assert w >= 48 and h >= 48
             badge_x, badge_y, badge_w, badge_h = snapshot[loadout[slot] + '_hud']['rect']
-            assert badge_x + badge_w <= x
-            assert abs(y + h / 2 - badge_y - badge_h / 2) < 2
+            if snapshot['side_layout']:
+                assert x + w <= field_x and field_x + field_w < badge_x
+                column = [snapshot['buttons']['pause'], snapshot['equipment_body'], *badges]
+                assert all(a[1] + a[3] < b[1] for a, b in zip(column, column[1:]))
+            else:
+                assert badge_x + badge_w <= x
+                assert abs(y + h / 2 - badge_y - badge_h / 2) < 2
             assert snapshot['nearest_item']['charges'] == 2
             if dimensions[0] != dimensions[1]:
                 shots.append(screenshot(page, f'body-{slot}-{dimensions[0]}x{dimensions[1]}.png'))
@@ -3616,7 +3623,7 @@ def key_hint_checks(browser):
     crates = [[0, 10, 0], [0, 9, 0], [1, 10, 0], [6, 10, 0], [7, 10, 0], [7, 9, 0]]
     ground = dict(items=[['lamp_helmet', 4.7, 11, 1]], crates=crates, animation_hold=True)
     views = []
-    for dimensions in [(1280, 720), (502, 360), (499, 360), (360, 640), (320, 568)]:
+    for dimensions in [(1280, 720), (502, 360), (499, 360), *FOLD_VIEWPORTS, (360, 640), (320, 568)]:
         resize_boots_view(page, dimensions)
         if dimensions == (360, 640):
             pick_ground(page, 'spring_boots', touch=False)
@@ -3941,11 +3948,20 @@ def dynamic_checks(browser, record):
         page.keyboard.up('ArrowLeft')
         page.keyboard.press('KeyE')
         page.wait_for_function('!window.stackAttackState.ground_items.length', timeout=3000)
-        for width, height in ((320, 568), (390, 844), (844, 390), (768, 1004), (360, 360)):
-            page.set_viewport_size({'width':width, 'height':height})
-            page.wait_for_timeout(300)
+        side_windows = ((768, 1004), (360, 360), *FOLD_VIEWPORTS)
+        for width, height in ((320, 568), (390, 844), (844, 390), *side_windows):
+            resize_boots_view(page, (width, height))
+            empty = set_bonus_board(page, {})
             before = release_board(page, 'input')
             check_touch_control_layout(before)
+            if (width, height) in side_windows:
+                assert before['side_layout'] and 180 <= before['field'][2] <= 210
+                assert empty['field'] == before['field']
+                assert len(empty['controls']) == 4 and len(before['controls']) == 7
+                for action, rect in empty['controls'].items():
+                    assert rect == before['controls'][action] and rect[2:] == [48, 48]
+            else:
+                assert not before['side_layout']
             screenshot(page, f'dynamic-controls-{width}.png')
             with control_touches(page) as dispatch:
                 dispatch('touchStart', 'right', 'dash', 'jump', 'watch_cap', 'slingshot')
@@ -3955,6 +3971,16 @@ def dynamic_checks(browser, record):
                 assert moving['player'][1] < before['player'][1] and moving['release']['slingshot_charges'] == 4
                 dispatch('touchCancel')
             assert animation_step(page, 1)['dash_cooldown'] > 0
+        # Rotate from the unfolded landscape layout while fingers are still down.
+        release_board(page, 'input')
+        with control_touches(page) as dispatch:
+            dispatch('touchStart', 'right', 'watch_cap')
+            held = animation_step(page, 8)
+            assert held['release']['watch_cap_active']
+            resize_boots_view(page, FOLD_VIEWPORTS[0])
+            released = animation_step(page, 8)
+            assert not released['release']['watch_cap_active']
+            assert released['player'][0] == held['player'][0]
         page.set_viewport_size({'width':640, 'height':840})
         page.wait_for_timeout(300)
         release_board(page, 'dash')
